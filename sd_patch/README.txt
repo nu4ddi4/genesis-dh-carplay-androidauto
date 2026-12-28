@@ -17,7 +17,11 @@
 3) 자동 감지된 내비 SD카드(예: E:\)를 확인하고 [1] 패치 적용을 선택합니다.
    - MBR 파티션(Offset > 0, MbrType 11/12) 및 여유 공간을 자동 검사합니다.
    - 새 업데이트의 순정 AppUpgrade(ELF)는 AppUpgrade.stock.bak 으로 자동 백업됩니다.
-   - AppUpgrade, CP_INSTALL(13개), AA_INSTALL(15개), IM_INSTALL(9개) 복사 후 전체 MD5를 자동 검증합니다.
+   - AppUpgrade, CP_INSTALL, AA_INSTALL, IM_INSTALL 복사 후 전체 MD5를 자동 검증합니다.
+   - AA_INSTALL\aahu.conf, CP_INSTALL\dhcp.conf, disable-*, enable-*, show-volpill 등 payload에 없는
+     사용자 설정 파일은 업데이트 시 삭제 전 임시 보관 후 자동 복원됩니다.
+   - 기존 AppUpgrade가 패치 스크립트인데 AppUpgrade.stock.bak(순정 ELF)이 없으면 복원 불가 상태를
+     막기 위해 패치 적용을 중단합니다.
    ※ 만약 "Superfloppy (Offset=0)" 또는 "MbrType/GPT 오류" 경고가 뜨면:
       차량이 SD카드 자체를 마운트하지 못합니다.
       정상 SD카드(또는 PC 다운로드 폴더)와 함께 [4] 또는 Compare-Fix-SD.cmd 를 실행해
@@ -49,13 +53,19 @@
 ---------------------------------------------------------------------------------
 [3] 진단 로그 / 끄기 / 순정 복원
 ---------------------------------------------------------------------------------
-- 차량 진단 로그(SD카드 루트 자동 생성):
+- 차량 진단 로그(SD카드 루트 자동 생성 — 공개 전 내용 확인 주의: 목적지·도로명·곡명·myip.sh 내용 등 포함):
   * cp-appupgrade.log : 설치 성공/실패 기록 ("install.sh OK" 확인)
   * dh-hwinfo.log     : 실차 커널·터치스크린(event0)·사운드·GStreamer 목록
   * diag-logs.txt     : 업데이트 재실행 시 차량 내부 aahu/dhcp/dh-ui.log 최근 120줄 자동 덤프
 - 개별 임시 비활성화: SD카드의 CP_INSTALL\disable 또는 AA_INSTALL\disable 빈 파일 생성
-- SD카드 순정 복원: Patch-SD.cmd -> [2] 순정 복원
-- 차량 완전 제거: 엔지니어링 콘솔에서 sh /rw_data/dhcp/uninstall.sh / sh /rw_data/aahu/uninstall.sh
+- 완전 순정 복원 (SD + 차량 내부): Patch-SD.cmd -> [2] 완전 순정 복원 -> 차량에서 [홈 > 설정 > 시스템 정보 > 업데이트] 1회
+  * [2]는 recover\AppUpgrade 를 SD 루트에 배치하고 패치 폴더/로그를 SD에서 정리합니다. (DH_LOGS\, AppUpgrade.stock.bak 보존)
+  * sd_patch 폴더만 단독 실행(recover 폴더 없음) 시에는 SD카드만 복원됩니다. 차량 내부(/rw_data, myip.sh 훅)는 남으므로
+    recover 패키지의 Patch-Recover-SD.cmd 를 사용하세요. (AppUpgrade.stock.bak 이 없으면 복원하지 않고 오류로 중단)
+  * 차량 업데이트 후 초록 "DH FACTORY STOCK RESTORED OK!" 배너면 완료. SD 정리 실패 시 빨간 "STOCK RESTORE PARTIAL" 배너.
+- 차량 내부만 제거(참고): 엔지니어링 콘솔에서 sh /rw_data/dhcp/uninstall.sh / sh /rw_data/aahu/uninstall.sh
+- 부팅 직후 자동 로그 복사: 기본 꺼짐(주행 중 SD RW 방지). 필요할 때만 AA_INSTALL\boot-log-copy 빈 파일
+  (또는 차량 /rw_data/aahu/boot-log-copy)을 두세요. 평소에는 정차 후 차량 [업데이트]가 로그를 SD로 복사합니다.
 
 [CLI 직접 실행 예시]
   Patch-SD.cmd -Target E -Action apply

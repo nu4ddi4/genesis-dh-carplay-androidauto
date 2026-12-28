@@ -238,12 +238,16 @@ if [ -z "${AAHU_SELF_UPDATED:-}" ] && [ -f /navi/AA_INSTALL/MD5SUMS ] && [ -f /n
   fi
 fi
 echo "$(date) start-aa: ready (yields to CarLinkit VID 1314 when start-cp alive)" >> "$LOG"
-# One-shot parked boot log export to /navi/DH_LOGS (runs ONCE per boot right after UI settles,
-# BEFORE dump_oplog rotates op-latest.log -> op-prev.log, so previous drive logs are saved even
-# without pressing Update; immediately restores original RO mount via subshell trap).
+# One-shot boot log export to /navi/DH_LOGS - OPT-IN ONLY (default OFF).
+# SAFETY: it force-remounts /navi rw ~20s after boot, which can happen while driving right after start
+# (rule: never force SD RW on the road - protects the stock map SD). The normal log path stays the parked
+# vehicle [Update] (AppUpgrade copies /rw_data logs to SD). To allow this one-shot export for a diagnostic
+# boot, create an empty marker while parked: /rw_data/aahu/boot-log-copy or /navi/AA_INSTALL/boot-log-copy.
+# disable-boot-log still forces it off even when the opt-in marker exists.
 export_boot_logs_once() {
   [ -f /tmp/aa-boot-log-exported ] && return 0
   [ -e "$D/disable-boot-log" ] || [ -e /navi/AA_INSTALL/disable-boot-log ] && return 0
+  { [ -e "$D/boot-log-copy" ] || [ -e /navi/AA_INSTALL/boot-log-copy ]; } || return 0
   grep -q ' /navi ' /proc/mounts 2>/dev/null || return 0
   : > /tmp/aa-boot-log-exported 2>/dev/null || true
   (

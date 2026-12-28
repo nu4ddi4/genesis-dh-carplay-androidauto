@@ -8,8 +8,11 @@
 #        HOME -> Settings -> System Info -> Update
 #   3. This script safely preserves logs to DH_LOGS/, stops all patch daemons, restores AppNavi
 #      priority/affinity, removes /rw_data/{aahu,dhcp,imirror}, removes all patch hooks from
-#      /home/meego/myip.sh, cleans patch folders (AA_INSTALL, CP_INSTALL, IM_INSTALL, AppUpgrade)
-#      from the SD card, and returns the vehicle to 100% pure factory stock.
+#      /home/meego/myip.sh, cleans patch artifacts (AA_INSTALL, CP_INSTALL, IM_INSTALL, AppUpgrade,
+#      AppUpgrade.stock.bak, cp-appupgrade.log, dh-hwinfo.log, diag-logs.txt) from the SD card, and
+#      returns the vehicle to 100% pure factory stock (DH_LOGS/ and DH_STOCK/ are preserved).
+#      If the SD card cleanup cannot run (e.g. remount rw failed) the finish banner turns RED and says
+#      PARTIAL instead of falsely reporting OK.
 #
 # Safety:
 #   - NEVER touches signed OEM firmware, stock navigation maps, .ver, or DH_STOCK/.
@@ -239,6 +242,7 @@ fi
 
 # 5. Remove all /rw_data patch directories, udev rules, and /tmp runtime artifacts
 rm -rf /rw_data/aahu /rw_data/dhcp /rw_data/imirror 2>/dev/null || true
+rm -f /rw_data/cp-appupgrade.log /rw_data/cp-appupgrade.log.old 2>/dev/null || true
 if [ -f /dev/.udev/rules.d/10-dh-imirror-noipod.rules ]; then
   rm -f /dev/.udev/rules.d/10-dh-imirror-noipod.rules 2>/dev/null || true
   command -v udevadm >/dev/null 2>&1 && udevadm control --reload-rules 2>/dev/null || true
@@ -247,14 +251,30 @@ rm -f /tmp/aa-* /tmp/aa.fifo /tmp/aahu* /tmp/cp-* /tmp/cp.fifo /tmp/dhcp* \
       /tmp/im-* /tmp/im.fifo /tmp/imirror* /tmp/dh-* 2>/dev/null || true
 log "removed /rw_data/{aahu,dhcp,imirror} and runtime /tmp files"
 
-# 6. Clean patch folders & AppUpgrade from SD card (NEVER touch stock maps, Bin, Data, .ver, DH_LOGS, DH_STOCK!)
+# 6. Clean patch artifacts from SD card (NEVER touch stock maps, Bin, Data, .ver, DH_LOGS, DH_STOCK!)
+#    Track success: if the SD could not be written/cleaned, do NOT show a false green OK banner.
+SD_CLEAN_FAIL=0
+SD_CLEAN_WHY=""
+sd_artifact() {
+  _p="$SDROOT/$1"
+  [ -e "$_p" ] || return 0
+  rm -rf "$_p" 2>/dev/null || true
+  if [ -e "$_p" ]; then
+    SD_CLEAN_FAIL=1
+    SD_CLEAN_WHY="${SD_CLEAN_WHY}${SD_CLEAN_WHY:+ }$1(left)"
+    log "ERROR: failed to remove SD artifact: $_p"
+  else
+    log "removed SD patch artifact: $_p"
+  fi
+}
 if [ -d "$SDROOT" ] && [ -w "$SDROOT" ]; then
-  for pf in AA_INSTALL CP_INSTALL IM_INSTALL AppUpgrade; do
-    if [ -e "$SDROOT/$pf" ]; then
-      rm -rf "$SDROOT/$pf" 2>/dev/null || true
-      log "removed SD patch artifact: $SDROOT/$pf"
-    fi
+  for pf in AA_INSTALL CP_INSTALL IM_INSTALL AppUpgrade AppUpgrade.stock.bak cp-appupgrade.log dh-hwinfo.log diag-logs.txt diag-logs.txt.old; do
+    sd_artifact "$pf"
   done
+else
+  SD_CLEAN_FAIL=1
+  SD_CLEAN_WHY="SD not writable ($SDROOT)"
+  log "ERROR: SD root not writable - SD patch artifacts were NOT removed"
 fi
 
 # 7. Complete stock UIStateManager upgrade_pass handshake so the HU finishes cleanly
@@ -264,21 +284,23 @@ if touch /rw_data/home/meego/upgrade_pass 2>/dev/null; then
   chmod 666 /rw_data/home/meego/upgrade_pass 2>/dev/null || true
 fi
 
-# 8. Show green completion banner on X11 (AppCamera-safe)
+# 8. Show completion banner on X11 (AppCamera-safe): green OK only when SD cleanup also succeeded, red PARTIAL otherwise
 show_banner() {
   [ -x /usr/bin/python ] || return 0
+  B_OK="$1"; B_L1="$2"; B_L2="$3"
   P=$(pidof AppHomeMenu UIStateManagerDaemon AppSettings 2>/dev/null | cut -d' ' -f1)
   if [ -n "$P" ] && [ -r "/proc/$P/environ" ]; then
     eval "$(tr '\0' '\n' < "/proc/$P/environ" | grep -E '^(DISPLAY|XAUTHORITY)=' | sed 's/^/export /')" 2>/dev/null
   fi
   export DISPLAY=${DISPLAY:-:0}
   [ -z "${XAUTHORITY:-}" ] && [ -r /home/meego/.Xauthority ] && export XAUTHORITY=/home/meego/.Xauthority
-  /usr/bin/python - "$1" "$2" >/dev/null 2>&1 <<'PYEOF'
+  /usr/bin/python - "$B_OK" "$B_L1" "$B_L2" >/dev/null 2>&1 <<'PYEOF'
 import sys, time, ctypes
 from ctypes import c_void_p, c_int, c_uint, c_ulong, c_char_p
 try:
-    l1 = sys.argv[1].encode('ascii', 'replace')
-    l2 = sys.argv[2].encode('ascii', 'replace')
+    ok = (sys.argv[1] == '1')
+    l1 = sys.argv[2].encode('ascii', 'replace')
+    l2 = sys.argv[3].encode('ascii', 'replace')
     libx = ctypes.CDLL('libX11.so.6')
     class XSetWinAttr(ctypes.Structure):
         _fields_ = [('bg_pix', c_ulong), ('bg_px', c_ulong), ('bd_pix', c_ulong), ('bd_px', c_ulong),
@@ -348,7 +370,7 @@ try:
     depth = libx.XDefaultDepth(dpy, scr)
     root = libx.XDefaultRootWindow(dpy)
     white = libx.XWhitePixel(dpy, scr)
-    r, g, b = (0x1b, 0x5e, 0x20)
+    r, g, b = (0x1b, 0x5e, 0x20) if ok else (0xb7, 0x1c, 0x1c)
     bg = (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)) if depth <= 16 else ((r << 16) | (g << 8) | b)
     W, H = 680, 110
     win = libx.XCreateSimpleWindow(dpy, root, 300, 140, W, H, 3, white, bg)
@@ -377,7 +399,15 @@ except Exception:
 PYEOF
 }
 
-log "=== Factory Stock Recovery COMPLETE - rebooting returns to 100% stock ==="
-restore_sd_ro
-show_banner "DH FACTORY STOCK RESTORED OK!" "All AA/CarPlay patch files removed. Please reboot."
+if [ "$SD_CLEAN_FAIL" = 0 ]; then
+  log "=== Factory Stock Recovery COMPLETE - rebooting returns to 100% stock ==="
+  restore_sd_ro
+  rm -f /rw_data/dh-recover.log /rw_data/dh-recover.log.old 2>/dev/null || true
+  show_banner 1 "DH FACTORY STOCK RESTORED OK!" "All AA/CarPlay patch files removed. Please reboot."
+else
+  log "=== Factory Stock Recovery PARTIAL - vehicle clean, SD cleanup FAILED (${SD_CLEAN_WHY:-unknown}) ==="
+  restore_sd_ro
+  rm -f /rw_data/dh-recover.log /rw_data/dh-recover.log.old 2>/dev/null || true
+  show_banner 0 "STOCK RESTORE PARTIAL - SD CLEANUP FAILED" "Vehicle is stock. Remove SD patch files on PC."
+fi
 exit 0

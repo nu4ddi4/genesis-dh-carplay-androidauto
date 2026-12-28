@@ -6,12 +6,12 @@
 
 2015 제네시스 DH 9.2인치 순정 내비게이션에서 **기존 순정 기능(지도·후방카메라·라디오·블루링크)을 그대로 유지**하면서 **안드로이드 오토(유선)**, **애플 카플레이(CarLinkit 동글 무선)**, 그리고 **동글 없는 아이폰 USB 화면 미러링(보기 전용)**을 사용할 수 있게 해주는 패치입니다.
 
-> ✅ **안심하세요**: 사용 중인 내비 SD카드를 포맷하지 않으며, 지도 파일은 전혀 건드리지 않습니다. 원할 때 버튼 한 번으로 원래 순정 상태로 되돌릴 수 있습니다.
+> ✅ **안심하세요**: 사용 중인 내비 SD카드를 포맷하지 않으며, 지도 파일은 전혀 건드리지 않습니다. 원할 때 순정 상태로 되돌릴 수 있습니다. *(SD카드와 차량 내부를 모두 지우는 완전 복원은 차량 `업데이트` 1회가 포함됩니다 — 아래 「원래 순정 상태로 되돌리기」 참고)*
 
 > [!TIP]
 > **⏪ 이전 버전으로 되돌리기 / 완전 순정 복원 (`recover`)**
 > * **이전 버전 롤백**: GitHub **[전체 릴리즈 목록](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases)**(예: [`R1.0.1`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.1) · [`R1.0.0`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.0))에서 원하는 버전의 ZIP을 받아 `Patch-SD.cmd` → **`1`** 실행 후, 차량에서 **`업데이트` 1회** 누르면 즉시 해당 버전으로 돌아갑니다.
-> * **완전 순정 복원 (`recover`)**: **[`recover` 릴리즈](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/recover)** (`Genesis_DH_Recover_Stock.zip`)의 **`Patch-Recover-SD.cmd`** 를 실행(또는 `AppUpgrade` 1개만 SD 최상위에 복사)한 뒤 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`를 1회** 누르면 차량 내부(`/rw_data`, `myip.sh`)와 SD카드 패치 파일이 모두 제거되어 **100% 공장 순정 상태**로 돌아갑니다. *(복원 전 기존 로그는 `DH_LOGS\`에 자동 보존)*
+> * **완전 순정 복원 (`recover`)**: **[`recover` 릴리즈](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/recover)** (`Genesis_DH_Recover_Stock.zip`)의 **`Patch-Recover-SD.cmd`** 를 실행(또는 `AppUpgrade` 1개만 SD 최상위에 복사)한 뒤 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`를 1회** 누르면 차량 내부(`/rw_data`, `myip.sh`)와 SD카드 패치 파일이 모두 제거되어 **100% 공장 순정 상태**로 돌아갑니다. *(복원 전 기존 로그는 `DH_LOGS\`에 자동 보존)* 릴리즈 ZIP을 통째로 푼 경우에는 **`Patch-SD.cmd` → `2`** 만으로도 같은 완전 복원(내부 동봉 `recover\AppUpgrade` 배치)이 됩니다.
 
 ---
 
@@ -110,15 +110,25 @@
 1. 주행 후 시동을 끄기 전에 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`** 를 1번 누릅니다. *(순정 지도 보호를 위해 주행 중에는 SD에 쓰지 않고, 정차 후 업데이트 시 최신 로그를 SD로 안전하게 복사합니다)*
 2. 차량에서 뺀 SD카드를 PC에 꽂습니다.
 3. `sd_patch` 폴더 안의 **`Collect-Logs.cmd`** 를 더블클릭합니다.
-   * 바탕화면에 **`DH_Logs_날짜.zip`** 파일이 자동 생성됩니다. *(휴대폰 시리얼·블루투스 주소는 자동 가림 처리)*
+   * 바탕화면에 **`DH_Logs_날짜.zip`** 파일이 자동 생성됩니다. *(휴대폰 시리얼·블루투스/MAC 주소·IP·이메일·휴대폰 번호·토큰 값은 자동 가림 처리)*
+   * ⚠️ **자동 가림은 완전하지 않습니다.** 로그에는 목적지·도로명·곡명 같은 사용 정보, `myip.sh` 내용, 실행 중인 앱(`ps`) 목록 등이 남아 있을 수 있으니 **공개 이슈에 올리기 전 ZIP 내용을 한 번 확인**해 주세요.
 4. 이 페이지 위쪽 **`Issues`** → **`New issue`** → **`🐛 버그 제보 / 차량 로그 제출`** 클릭 후, 바탕화면의 ZIP 파일 1개를 글쓰기 창에 끌어다 놓아주세요!
 
 ---
 
 ## ↩️ 원래 순정 상태로 되돌리기
 
+> ⚠️ **중요**: `Patch-SD.cmd → [2]`만 실행하고 차량 `업데이트`를 하지 않으면 **SD카드만** 정리되고 차량 내부(`/rw_data/aahu`·`dhcp`·`imirror`, `myip.sh` 시작 훅)는 그대로 남아 **재시동해도 AA/CarPlay가 계속 실행**됩니다. 아래 3~4단계까지 꼭 진행하세요.
+
 1. SD카드를 PC에 꽂고 **`Patch-SD.cmd`** 를 더블클릭합니다.
-2. 키보드에서 **`2`** (순정 복원)를 누르고 **엔터**를 누르면 원래 순정 SD카드로 완벽 복구됩니다.
+2. 키보드에서 **`2`** (완전 순정 복원)를 누르고 **엔터**를 누릅니다.
+   * 릴리즈 ZIP에 함께 들어 있는 `recover\AppUpgrade`를 SD카드 루트에 배치하고, 패치 폴더(`AA_INSTALL`/`CP_INSTALL`/`IM_INSTALL`)와 패치 로그를 SD에서 정리합니다. (`DH_LOGS\`와 `AppUpgrade.stock.bak`은 보존되며 `.stock.bak`은 차량 복원 시 함께 삭제됩니다)
+   * 화면에 **`차량 완전 순정 복원 SD 준비 완료`** 안내가 뜨면 다음 단계로 진행합니다.
+   * `sd_patch` 폴더만 단독으로 꺼낸 경우(`recover` 폴더 없음)에는 **SD카드만** 복원됩니다(순정 `AppUpgrade.stock.bak` → `AppUpgrade`). 이때는 완료 문구에 `SD카드만 순정 복원 완료 (차량 내부는 아직 패치 상태!)` 경고가 표시되며, 차량 내부까지 지우려면 [`recover` 릴리즈](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/recover)의 **`Patch-Recover-SD.cmd`** 를 사용하세요. (`AppUpgrade.stock.bak`이 없으면 복원하지 않고 오류로 중단합니다)
+3. SD카드를 안전하게 제거해 차량 내비 슬롯에 꽂고 시동을 켭니다.
+4. 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`** 를 **1회** 누릅니다.
+   * 초록색 **`DH FACTORY STOCK RESTORED OK!`** 배너가 뜨면 차량 내부 패치와 SD 패치 파일·`AppUpgrade`까지 모두 제거된 것입니다. 재시동하면 **100% 공장 순정**으로 돌아갑니다. *(복원 직전 로그는 `DH_LOGS\`에 보존)*
+   * SD 정리가 실패하면 초록 대신 빨간 **`STOCK RESTORE PARTIAL - SD CLEANUP FAILED`** 배너가 뜹니다. 이때 차량 내부는 정리된 상태이므로 SD카드의 패치 파일만 PC에서 정리하면 됩니다.
 
 > 💡 더 자세한 그림 설명서는 `sd_patch` 폴더 안의 **`설치설명서.html`** 을 더블클릭해 보세요.
 
@@ -128,7 +138,7 @@
 <summary>🔧 개발자·기술 정보 보기 (클릭해서 펼치기)</summary>
 
 * **대상 기종**: 2015 한국형 제네시스 DH 9.2" DIS 2세대 (Intel Atom i686, MeeGo 1.2, Linux 2.6.37, Python 2.6, glibc 2.15, `DH.KOR.SOP.10.065`)
-* **최신 버전**: `aahu 2026-12-25 R1.1.0 (v8.2)` / `dhcp 2026-12-25 R1.1.0 (v8.2)` / `imirror 2026-12-23 v1.5`
+* **최신 버전**: `aahu 2026-12-25 R1.1.1 (v8.3)` / `dhcp 2026-12-25 R1.1.1 (v8.3)` / `imirror 2026-12-23 v1.5`
 * **주요 기능**: 최신 FFmpeg 4.4.9 SSSE3 네이티브 XvShm 디코더(`dh-h264dec`, **720p HD 무드롭 — 실차 AA 20~30 FPS · CarPlay 19.3~20.0 FPS 0 drops**), **무-시그널 `AppNavi` 스레드별 `nice +10` CPU 양보**(스마트 크루즈 1Hz 도로정보 유지 + `AppNavi` 크래시/중복 실행 원천 차단), CarPlay **연결 시 0.3초 자동 전환** · **VideoFocus(`501`/`12`) 즉시 복귀** · **AA 동일 화면 우선순위** · **HUD TBT 연동(`DHCP_DASHINFO=7`, 2023+ 동글 펌웨어)** · **아이폰 자체 마이크(`DHCP_MIC_OWNER=phone`)**, **AA·CarPlay 화면 중 순정 내비 음성 차단(`AAHU_NAVI_MUTE` / `DHCP_NAVI_MUTE`) & HUD 순정 제한속도(`0x01E5`) 숨김**, `MediaAck` 백프레셔, **DIS 조그다이얼 & 핸들 음성버튼**, **순정 내비 음량으로 안내음 조절(화면 볼륨 바 기본 숨김) + ALSA Line-Out 자동 언뮤트**, **CarPlay AUX 동시 출력(`0x70` 믹스) 및 BT 직결 무-메아리·HFP 분리**, 순정 HUD TBT 연동(ADAS/SCC CAN 송신 전면 차단), 무-끊김 AA·CarPlay 안내음성 스트리머, 차량 I2S 마이크 클럭(`libDHAVN_gpioCtl` `0x741b`/`0x741c`) 안전 제어 및 순정 `card 1` 점유 보호, 헤드라이트 동기 자동 주·야간 다크모드, 우측 세로 볼륨 OSD, 16KB 단일 URB USB 안정화.
 * **수동 복사 설치**: SD카드 루트의 기존 `AppUpgrade`를 `AppUpgrade.stock.bak`으로 이름 변경 후 `sd_patch/payload/`의 `AppUpgrade`, `AA_INSTALL`, `CP_INSTALL`, `IM_INSTALL` 항목 복사.
 * **폴더 구성**: `androidauto/`(AA·`dh-h264dec` C 소스·LGPL 고지·빌드), `carplay/`(CarPlay C 소스·빌드), `imirror/`(아이폰 USB 미러링 C 소스·테스트), `sd_patch/`(SD 자동 패처·로그 수집기·페이로드·설치설명서·기술기록·진단도구).

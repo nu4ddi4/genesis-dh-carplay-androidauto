@@ -4,7 +4,8 @@
   제네시스 DH CarPlay / Android Auto 진단 로그 원클릭 수집기
 .DESCRIPTION
   차량 내비 SD카드에서 진단 로그만 안전하게 모아 바탕화면에 ZIP 1개로 저장합니다.
-  개인정보 보호를 위해 USB SerialNumber 등은 자동으로 마스킹 처리됩니다.
+  개인정보 보호를 위해 SerialNumber/bt addr/MAC/IP/이메일/휴대폰 번호/토큰 패턴은 자동 마스킹하지만,
+  목적지·도로명·곡명 메타데이터, myip.sh 내용, ps 목록 등은 남으므로 공개 전 ZIP 내용을 확인하세요.
 #>
 param(
     [string]$Target = ""
@@ -116,9 +117,15 @@ foreach ($rel in $candidates) {
         $dst = Join-Path $stage $safeName
         try {
             $raw = [System.IO.File]::ReadAllText($src, [System.Text.Encoding]::UTF8)
-            # 개인정보 보호: 스마트폰 USB 시리얼번호 / 블루투스 MAC / Wi-Fi 이름 자동 마스킹
+            # 개인정보 보호(자동 마스킹): 시리얼번호 / 블루투스·MAC 주소 / IPv4 / 이메일 / 휴대폰 번호 / 토큰·비밀값
+            # 주의: 자동 마스킹은 완전하지 않습니다. 목적지·도로명·곡명 메타데이터, myip.sh 내용, ps 목록 등은 남습니다.
             $raw = [regex]::Replace($raw, '(?im)(SerialNumber:\s*)([A-Za-z0-9_-]{5,})', '${1}[REDACTED]')
             $raw = [regex]::Replace($raw, '(?im)(bt addr:\s*)([0-9A-Fa-f:-]{11,})', '${1}[REDACTED]')
+            $raw = [regex]::Replace($raw, '(?<![0-9A-Fa-f:])[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}(?![0-9A-Fa-f:])', '[REDACTED-MAC]')
+            $raw = [regex]::Replace($raw, '\b(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\b', '[REDACTED-IP]')
+            $raw = [regex]::Replace($raw, '(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b', '[REDACTED-EMAIL]')
+            $raw = [regex]::Replace($raw, '(?<![0-9])01[016789][-\s.]?[0-9]{3,4}[-\s.]?[0-9]{4}(?![0-9])', '[REDACTED-PHONE]')
+            $raw = [regex]::Replace($raw, '(?im)(\b(?:token|secret|password|passwd|passcode|apikey|api_key|authorization|bearer|cookie)\b\s*[:=]\s*["'']?(?:bearer\s+)?)([A-Za-z0-9._~+/=-]{6,})', '${1}[REDACTED]')
             [System.IO.File]::WriteAllText($dst, $raw, (New-Object System.Text.UTF8Encoding($false)))
             $sz = (Get-Item $dst).Length
             Write-Host ("  [수집] {0} ({1:N0} bytes)" -f $rel, $sz) -ForegroundColor Gray
@@ -154,9 +161,14 @@ Remove-Item -Path $stage -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green
-Write-Host "  로그 수집 완료! (총 $copied 개 파일, 시리얼 자동 가림)" -ForegroundColor Green
+Write-Host "  로그 수집 완료! (총 $copied 개 파일, 시리얼·MAC·IP·이메일·전화·토큰 자동 가림)" -ForegroundColor Green
 Write-Host "  저장 위치: $zipPath" -ForegroundColor White
 Write-Host "============================================================" -ForegroundColor Green
+Write-Host ""
+Write-Host "  [주의] 자동 가림은 완전하지 않습니다." -ForegroundColor Yellow
+Write-Host "  로그에는 목적지·도로명·곡명 같은 사용 정보, myip.sh 내용, 실행 중인 앱(ps) 목록," -ForegroundColor Yellow
+Write-Host "  차량/기기 식별 정보가 일부 남아 있을 수 있습니다." -ForegroundColor Yellow
+Write-Host "  공개 이슈에 올리기 전 ZIP을 열어 개인정보가 없는지 꼭 확인하세요." -ForegroundColor Yellow
 Write-Host ""
 Write-Host "  [제출 방법]" -ForegroundColor Cyan
 Write-Host "  1) GitHub 페이지 -> [Issues] -> [New issue] -> [버그 제보 / 로그 제출]"

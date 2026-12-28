@@ -1,11 +1,71 @@
 ﻿# Genesis DH 9.2" - Install Factory Stock Recovery AppUpgrade onto Navigation SD Card
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src = Join-Path $here 'AppUpgrade'
-if (-not (Test-Path $src)) {
+
+function Test-IsElf([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $fs = [System.IO.File]::OpenRead($Path)
+    try {
+        if ($fs.Length -lt 4) { return $false }
+        $buf = New-Object byte[] 4
+        $null = $fs.Read($buf, 0, 4)
+        return ($buf[0] -eq 0x7F -and $buf[1] -eq 0x45 -and $buf[2] -eq 0x4C -and $buf[3] -eq 0x46)
+    } finally {
+        $fs.Dispose()
+    }
+}
+
+function Get-Md5Lower([string]$Path) {
+    return (Get-FileHash -LiteralPath $Path -Algorithm MD5).Hash.ToLowerInvariant()
+}
+
+function Test-IsNaviTarget([string]$Root) {
+    return (Test-Path -LiteralPath (Join-Path $Root '.lge.upgrade.xml')) -or
+           (Test-Path -LiteralPath (Join-Path $Root 'GENESIS_DH_2014_DIS_Bluelink.ver')) -or
+           (Test-Path -LiteralPath (Join-Path $Root 'Bin\AppNavi'))
+}
+
+function Test-DrivePartition([string]$Root) {
+    if ($Root -notmatch '^[A-Za-z]:\\$') { return $true }
+    $dl = $Root.Substring(0, 1)
+    try {
+        $part = Get-Partition -DriveLetter $dl -ErrorAction Stop
+        $disk = Get-Disk -Number $part.DiskNumber -ErrorAction Stop
+        if ($disk.PartitionStyle -ne 'MBR') {
+            Write-Host "  [경고] 파티션 형식이 $($disk.PartitionStyle) 입니다. 제네시스 DH 차량은 MBR(FAT32)만 인식합니다." -ForegroundColor Yellow
+            return $false
+        }
+        if ($part.Offset -eq 0) {
+            Write-Host "  [경고] Superfloppy 상태(Offset=0) -> 차량이 SD카드를 인식하지 못할 수 있습니다. Compare-Fix-SD 로 재구성 후 다시 시도하세요." -ForegroundColor Yellow
+            return $false
+        }
+        if ($part.MbrType -notin @(11, 12)) {
+            Write-Host "  [경고] MBR 파티션 타입이 잘못되었습니다: MbrType=$($part.MbrType) ($($part.Type)) -> 차량 인식 불가 가능." -ForegroundColor Yellow
+            return $false
+        }
+        Write-Host "  [OK]   파티션 형식 정상: MBR / Offset=$($part.Offset/1024)KB / MbrType=$($part.MbrType)" -ForegroundColor Green
+        return $true
+    } catch {
+        Write-Host "  [안내] 파티션 타입(MBR/FAT32) 조회 생략: $($_.Exception.Message)" -ForegroundColor Yellow
+        return $true
+    }
+}
+
+if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
     Write-Host "[ERROR] AppUpgrade 파일이 없습니다: $src" -ForegroundColor Red
     exit 1
 }
+if (Test-IsElf $src) {
+    Write-Host "[ERROR] recover/AppUpgrade 가 순정 복원 스크립트가 아닌 ELF 바이너리입니다." -ForegroundColor Red
+    exit 1
+}
+if (([System.IO.File]::ReadAllBytes($src)) -contains 13) {
+    Write-Host "[ERROR] recover/AppUpgrade 에 CRLF가 포함되어 있습니다 (차량에서 실행 불가). LF 파일이 필요합니다." -ForegroundColor Red
+    exit 1
+}
+$srcHash = Get-Md5Lower $src
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "  제네시스 DH 완전 순정 복원 (Recover) SD카드 준비 도구" -ForegroundColor Cyan
@@ -17,7 +77,7 @@ Write-Host ""
 $cands = @()
 Get-PSDrive -PSProvider FileSystem | ForEach-Object {
     $root = $_.Root
-    if ($root -ne 'C:\' -and (Test-Path (Join-Path $root '.ver') -or Test-Path (Join-Path $root 'Bin\AppNavi'))) {
+    if ($root -ne 'C:\' -and (Test-IsNaviTarget $root)) {
         $cands += $root
     }
 }
@@ -38,45 +98,99 @@ if ([string]::IsNullOrWhiteSpace($inp)) {
     }
 } else {
     $drv = $inp.Trim().TrimEnd(':','\').ToUpper()
+    if ($drv -notmatch '^[A-Za-z]$') {
+        Write-Host "[ERROR] 드라이브 문자 1개(예: E)만 입력하세요: $inp" -ForegroundColor Red
+        exit 1
+    }
     $target = "${drv}:\"
 }
 
-if (-not (Test-Path $target)) {
+if (-not (Test-Path -LiteralPath $target -PathType Container)) {
     Write-Host "[ERROR] 드라이브를 찾을 수 없습니다: $target" -ForegroundColor Red
     exit 1
 }
-if ($target -eq 'C:\') {
+if ($target -match '^[Cc]:\\$') {
     Write-Host "[ERROR] C:\ 드라이브는 선택할 수 없습니다." -ForegroundColor Red
     exit 1
 }
 
+# SD 식별/안전 검사 (patch-sd.ps1 수준)
+$idOk = Test-IsNaviTarget $target
+if ($idOk) {
+    Write-Host "  [OK]   내비 SD 식별 파일 확인 (.lge.upgrade.xml / .ver / Bin\AppNavi)" -ForegroundColor Green
+} else {
+    Write-Host "  [경고] $target 에서 .lge.upgrade.xml, GENESIS_DH_2014_DIS_Bluelink.ver, Bin\AppNavi 를 찾지 못했습니다." -ForegroundColor Yellow
+    Write-Host "         제네시스 DH 순정 내비 SD카드가 맞는지 꼭 확인하세요. 잘못된 드라이브는 폴더가 삭제될 수 있습니다." -ForegroundColor Yellow
+}
+$partOk = Test-DrivePartition $target
+
 Write-Host ""
 Write-Host "대상: $target" -ForegroundColor Yellow
 Write-Host "작업: 기존 패치 폴더(AA_INSTALL/CP_INSTALL/IM_INSTALL)를 제거하고"
-Write-Host "      완전 순정 복원용 AppUpgrade를 복사합니다. (순정 지도/파일은 건드리지 않습니다)"
+Write-Host "      완전 순정 복원용 AppUpgrade를 SD카드 루트에 복사합니다."
+Write-Host "      (순정 지도/파일, DH_LOGS, AppUpgrade.stock.bak 은 건드리지 않습니다)"
 $ok = Read-Host "진행할까요? (Y/N)"
 if ($ok -notmatch '^[Yy]') {
     Write-Host "취소되었습니다."
     exit 0
 }
+if ((-not $idOk) -or (-not $partOk)) {
+    $yes = Read-Host "SD카드 확인에 경고가 있었습니다. 그래도 진행하려면 대문자 YES 를 입력하세요"
+    if ($yes -cne 'YES') {
+        Write-Host "[취소] 확인되지 않았습니다. 아무것도 변경하지 않았습니다." -ForegroundColor Yellow
+        exit 1
+    }
+}
+
+$failed = 0
 
 foreach ($d in @('AA_INSTALL', 'CP_INSTALL', 'IM_INSTALL')) {
     $p = Join-Path $target $d
-    if (Test-Path $p) {
-        Remove-Item -Recurse -Force $p
-        Write-Host "  제거됨: $p"
+    if (Test-Path -LiteralPath $p) {
+        try {
+            Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
+            if (Test-Path -LiteralPath $p) { throw "제거 후에도 남아 있습니다." }
+            Write-Host "  제거됨: $p"
+        } catch {
+            $failed++
+            Write-Host "  [실패] 제거하지 못했습니다: $p ($($_.Exception.Message))" -ForegroundColor Red
+        }
     }
 }
 
 $dst = Join-Path $target 'AppUpgrade'
-Copy-Item -Path $src -Destination $dst -Force
-Write-Host "  복사됨: $dst" -ForegroundColor Green
+$tmp = Join-Path $target '.AppUpgrade.recover.tmp'
+try {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop }
+    Copy-Item -LiteralPath $src -Destination $tmp -Force -ErrorAction Stop
+    if ((Get-Md5Lower $tmp) -ne $srcHash) { throw "복사본 MD5 불일치" }
+    if (Test-IsElf $tmp) { throw "복사본이 ELF로 바뀌었습니다" }
+    if (([System.IO.File]::ReadAllBytes($tmp)) -contains 13) { throw "복사본에 CRLF가 포함됨" }
+    if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force -ErrorAction Stop }
+    Move-Item -LiteralPath $tmp -Destination $dst -ErrorAction Stop
+    if (-not (Test-Path -LiteralPath $dst -PathType Leaf)) { throw "AppUpgrade 파일이 없습니다" }
+    if ((Get-Md5Lower $dst) -ne $srcHash) { throw "AppUpgrade MD5 불일치 ($(Get-Md5Lower $dst) != $srcHash)" }
+    Write-Host "  복사됨: $dst ($srcHash)" -ForegroundColor Green
+} catch {
+    $failed++
+    Write-Host "  [실패] AppUpgrade 복사/검증 실패: $($_.Exception.Message)" -ForegroundColor Red
+}
 
 Write-Host ""
+if ($failed -gt 0) {
+    Write-Host "==========================================================" -ForegroundColor Red
+    Write-Host "  [FAIL] 순정 복원 SD 준비 실패 (실패 $failed 건)" -ForegroundColor Red
+    Write-Host "==========================================================" -ForegroundColor Red
+    Write-Host "  위의 실패 항목을 확인하세요. SD카드 잠금 스위치(쓰기 금지), 불량 섹터," -ForegroundColor Yellow
+    Write-Host "  다른 프로그램의 폴더 점유 여부를 확인한 뒤 다시 실행하세요." -ForegroundColor Yellow
+    exit 1
+}
+
 Write-Host "==========================================================" -ForegroundColor Green
 Write-Host "  [PASS] 순정 복원 SD카드 준비 완료!" -ForegroundColor Green
 Write-Host "==========================================================" -ForegroundColor Green
 Write-Host "1. PC에서 SD카드를 안전하게 제거한 뒤 차량에 꽂으세요."
 Write-Host "2. 차량 화면에서 [홈] -> [설정] -> [시스템 정보] -> [업데이트] 를 1회 누르세요."
 Write-Host "3. 초록색 'DH FACTORY STOCK RESTORED OK!' 표시 후 재부팅하면"
-Write-Host "   차량 내부 패치와 SD카드 AppUpgrade까지 모두 제거되어 100% 순정으로 돌아갑니다."
+Write-Host "   차량 내부 패치와 SD카드 패치 파일/AppUpgrade 까지 모두 제거되어 100% 순정으로 돌아갑니다."
+Write-Host "   (SD 정리가 실패하면 초록 대신 빨간 'STOCK RESTORE PARTIAL - SD CLEANUP FAILED' 배너가 뜹니다)"

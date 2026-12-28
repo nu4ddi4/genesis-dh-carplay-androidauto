@@ -9,3 +9,9 @@
 #AAHU_APP=DHSwitchHost
 # 영상 재생 명령 (기본은 ffdec_h264 -> xvimagesink; 주의: vaapisink 는 EMGD 상단 핑크 버그 유발)
 #AAHU_VIDEO="gst-launch-0.10 fdsrc fd=0 blocksize=16384 ! queue max-size-bytes=131072 max-size-buffers=0 max-size-time=0 ! h264parse ! ffdec_h264 ! xvimagesink sync=false"
+# AA 화면 배율 (안드로이드 오토 DPI 80~320, 기본 180)
+#AAHU_DPI=180
+# aahu 조용히 실행 옵션 (기본 -q. 비우면 상세 로그)
+#AAHU_QUIET=-q
+# HUD CAN 송신 끄고 관찰만 하기 (기본 1 = 송신, 0 = HUD TX 중지)
+#AAHU_HUD_TX=0
