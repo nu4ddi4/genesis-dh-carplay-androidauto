@@ -1,44 +1,38 @@
-# 제네시스 DH 9.2" 안드로이드 오토 & 무선 카플레이 설치 (`R1.1.1`)
+# 제네시스 DH 9.2" 안드로이드 오토 & 무선 카플레이 설치
+
+2014~2015 제네시스 DH 9.2" DIS 2세대 순정 내비의 **순정 기능(지도·후방카메라·라디오·블루링크)을 그대로 유지**하면서 **유선 Android Auto**, **무선 Apple CarPlay(CarLinkit 동글)**, **동글 없는 아이폰 USB 화면 미러링(보기 전용)**을 쓰게 해 주는 비공식 패치입니다.
+
+| 대상 | 브랜치 | 버전 | 업스트림 |
+|---|---|---|---|
+| 2014~2015 제네시스 DH 9.2" DIS 2세대 (i686 / MeeGo 1.2 / Linux 2.6.37) | `needs-car-test` | `aahu 2026-12-29 R1.1.2 (v8.4)` · `dhcp 2026-12-25 R1.1.1 (v8.3)` · `imirror 2026-12-23 v1.5` | [`PAPA-H/genesis-dh-carplay-androidauto`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto) (원본) |
 
 > [!CAUTION]
-> **※ 본 자료는 개인 연구·취미 목적으로 공개되는 비공식 패치입니다.**
-> **다운로드·설치·사용으로 발생하는 모든 민·형사상 법적 책임, 차량/기기 오동작·손상, 보증 제한 및 사고에 대한 책임은 전적으로 다운로드 및 사용하는 사용자 본인에게 있으며, 제작자는 일체 책임을 지지 않습니다.** *(반드시 안전한 정차 상태에서만 설정·조작하세요.)*
+> **비공식 패치입니다.** 개인 연구·취미 목적으로 공개되며, 다운로드·설치·사용으로 발생하는 모든 민·형사상 법적 책임, 차량/기기 오동작·손상, 보증 제한 및 사고에 대한 책임은 전적으로 사용자 본인에게 있습니다. **반드시 안전한 정차 상태에서만 설정·조작하세요.** (면책·라이선스는 맨 아래 접어 둔 블록 참고)
+>
+> **`dist/`는 쓰지 마세요.** `androidauto/car/dist/`·`carplay/car/dist/`는 2026-12-22 구버전이며 `DEPRECATED.txt`가 붙어 있습니다. **페이로드 정본은 `sd_patch/payload/` 하나뿐**입니다(`AppUpgrade`, `AA_INSTALL`, `CP_INSTALL`, `IM_INSTALL`). SD에는 `Patch-SD.cmd`로만 반영하고, `androidauto/car` 소스 폴더를 SD에 직접 넣지 마세요.
+>
+> ✅ **안심하세요**: 사용 중인 내비 SD카드를 포맷하지 않으며 지도 파일은 전혀 건드리지 않습니다. 원할 때 순정 상태로 되돌릴 수 있습니다. *(SD카드와 차량 내부를 모두 지우는 완전 복원은 차량 `업데이트` 1회가 포함됩니다 — 아래 「원래 순정 상태로 되돌리기」 참고)*
 
-2015 제네시스 DH 9.2인치 순정 내비게이션에서 **기존 순정 기능(지도·후방카메라·라디오·블루링크)을 그대로 유지**하면서 **안드로이드 오토(유선)**, **애플 카플레이(CarLinkit 동글 무선)**, 그리고 **동글 없는 아이폰 USB 화면 미러링(보기 전용)**을 사용할 수 있게 해주는 패치입니다.
+## 📚 문서 바로가기
 
-> ✅ **안심하세요**: 사용 중인 내비 SD카드를 포맷하지 않으며, 지도 파일은 전혀 건드리지 않습니다. 원할 때 순정 상태로 되돌릴 수 있습니다. *(SD카드와 차량 내부를 모두 지우는 완전 복원은 차량 `업데이트` 1회가 포함됩니다 — 아래 「원래 순정 상태로 되돌리기」 참고)*
+| 문서 | 내용 |
+|---|---|
+| **[설치·복구 매뉴얼](docs/install-and-recovery-manual.md)** | `needs-car-test` @ `6d81d5e` 기준. PC 사전 준비 → 첫 설치·재부팅 전 확인 → 로그 수집·`Check-Logs` 판정 → 복구 리허설. 해시 지문·`dist/` 경고·이전 `361e344` 대비 변경점 |
+| **[실차 기능 테스트 체크리스트](docs/car-feature-checklist.md)** | 주차·조수석에서 하나씩 탭하는 `[ ]` 기능 체크리스트 — 핸들·물리 버튼 / 화면·전환·카메라 / 소리·통화·블루투스 / HUD·계기판·마이크·주행 |
 
-### Windows에서 실차 로그 점검
+> 고급 설정·복원·로드맵·변경 이력·기술 정보는 아래 접어 둔 `<details>` 블록에 있습니다.
 
-저장소 압축을 풀고 `sd_patch` 폴더의 도구를 사용하세요. Windows PowerShell 5.1 이상에서 실행하며, 분석은 PC에서 한 번만 수행합니다. 별도 설치나 인터넷 연결은 필요 없습니다.
+## ⚡ 빠른 시작 (3단계)
 
-| 입력 | 실행 방법 | 결과 |
-|---|---|---|
-| 내비 SD카드 | [Collect-Logs.cmd](sd_patch/Collect-Logs.cmd) 더블클릭 | 창에 결과 표시, ZIP에 `diagnostics.txt`와 수집 범위 `coverage.txt` 포함 |
-| 기존 DH 로그 ZIP | [Check-Logs.cmd](sd_patch/Check-Logs.cmd)에 ZIP을 끌어 놓거나 더블클릭 후 선택 | 원본 ZIP을 변경하지 않고 창에 결과 표시 |
+1. **SD 백업** — 차에서 쓰던 순정 내비 SD를 PC에 꽂아 루트를 폴더째 백업(최소 `.lge.upgrade.xml`, `GENESIS_DH_2014_DIS_Bluelink.ver`, `AppUpgrade` 3파일). `sd_patch`와 `recover`가 같은 상위 폴더에 오도록 ZIP을 통째로 푼다.
+2. **PC에서 패치** — `sd_patch\Patch-SD.cmd` → **`1`** (`CarPlay + Android Auto 패치 적용`) → `>>> 검증 결과: SD카드 패치 정상 (PASS) <<<` 확인 → `Patch-SD.cmd` → **`3`**으로 한 번 더 확인 → **하드웨어 안전하게 제거** 후 SD 분리.
+3. **차량에서 설치** — SD를 내비 슬롯에 꽂고 **주차 + 시동 ON** 상태에서 **`홈 > 설정 > 시스템 정보 > 업데이트` 1회** → 초록색 `DH CarPlay + AA PATCH INSTALLED OK!` / `Build: aahu 2026-12-29 R1.1.2 (v8.4)` → 재시동.
 
-- 차량에는 기존 로그 수집만 유지됩니다. SD가 읽기 전용이면 SD 사본이 최신 상태가 아닐 수 있습니다. 수집 시각과 파일명을 먼저 확인하세요.
-- `WARN`은 오류나 불완전한 기록, `SEEN`은 동작 기록, `UNKNOWN`은 판단 근거 부족입니다. AA 연결, 영상, HUD, 안내음, 설치·복구를 해당 파일에서 검사합니다. 이전 로그와 복구 전 사본은 분리하며 합산하지 않습니다.
-- 로그에 Bundle B 동작이 기록돼 있으면 `B1`(디코더 복구 grace 9초·긴급 IDR 펄스), `B2`(네이티브 디코더 90초 TTL 재시도·legacy 폴백), `B4`(OEM 경로 안내 양보·가드 TTL 재시도), `B5`(AAHU_MIX_TAIL_MS·믹스 on/off 구간) 항목을 추가로 표시합니다. 기록이 없으면 이 줄은 나오지 않습니다.
-- `diag-logs.txt`는 마지막 스냅샷을 분석합니다. 최근 로그 일부에는 이전 연결 기록이 섞일 수 있습니다. 지도 앱별 실제 HUD 방향·거리와 렉시콘 출력 음질은 실차에서 확인하세요.
-- ZIP에는 목적지, 도로명, 곡명, 실행 중인 앱 등 개인 정보가 남을 수 있습니다. 공유 전에 내용을 확인하세요.
+- Release ZIP은 업스트림 `PAPA-H`의 Releases에서 받습니다: `Genesis_DH_CarPlay_AA_R1.1.1.zip` (또는 `<> Code` → `Download ZIP`).
+- 해시 대조·`cp-appupgrade.log`/`diag-logs.txt` 확인·로그 판정·복구 리허설은 **[설치·복구 매뉴얼](docs/install-and-recovery-manual.md)**을 그대로 따라갑니다.
 
-> [!TIP]
-> **⏪ 이전 버전으로 되돌리기 / 완전 순정 복원 (`recover`)**
-> * **이전 버전 롤백**: GitHub **[전체 릴리즈 목록](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases)**(예: [`R1.0.1`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.1) · [`R1.0.0`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.0))에서 원하는 버전의 ZIP을 받아 `Patch-SD.cmd` → **`1`** 실행 후, 차량에서 **`업데이트` 1회** 누르면 즉시 해당 버전으로 돌아갑니다.
-> * **완전 순정 복원 (`recover`)**: **[`recover` 릴리즈](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/recover)** (`Genesis_DH_Recover_Stock.zip`)의 **`Patch-Recover-SD.cmd`** 를 실행(또는 `AppUpgrade` 1개만 SD 최상위에 복사)한 뒤 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`를 1회** 누르면 차량 내부(`/rw_data`, `myip.sh`)와 SD카드 패치 파일이 모두 제거되어 **100% 공장 순정 상태**로 돌아갑니다. *(복원 전 기존 로그는 `DH_LOGS\`에 자동 보존)* 릴리즈 ZIP을 통째로 푼 경우에는 **`Patch-SD.cmd` → `2`** 만으로도 같은 완전 복원(내부 동봉 `recover\AppUpgrade` 배치)이 됩니다.
-
----
-
-## ⚠️ 세부 면책 및 라이선스 안내 (`MIT License`)
-
-* 본 프로젝트는 **현대자동차(주)·제네시스·LG전자·Google·Apple·CarLinkit과 어떠한 공식 제휴·승인·보증 관계도 없습니다.**
-* 제작자 및 기여자는 본 소프트웨어의 동작·안정성·특정 목적 적합성에 대해 어떠한 명시적·묵시적 보증도 하지 않습니다. (`MIT License`, "AS IS")
-* **본 파일을 다운로드하거나 설치하는 것은 위 면책 조항 전체에 동의한 것으로 간주됩니다.** 동의하지 않으시면 다운로드 및 설치를 중단해 주세요.
-
----
-
-## 📱 [필수!] 안드로이드 폰 사전 설정 (최초 1회)
+<details>
+<summary>📱 [필수!] 안드로이드 폰 사전 설정 (최초 1회 · 펼치기)</summary>
 
 > ⚠️ **이 설정을 안 켜면 차량에 케이블을 꽂아도 연결되지 않습니다!** (안드로이드 폰 사용자 필수)
 
@@ -53,9 +47,52 @@
    * USB 연결 모드가 뜨면 **`파일 전송 / Android Auto`** 선택
    * 음악 소리는 평소처럼 차량 **순정 블루투스**로 연결해 들으세요. *(내비 안내음성은 자동 믹싱)*
 
----
+</details>
 
-## 🛠️ 초간단 설치 방법 (5단계 · 약 3분)
+## ✨ 주요 기능 요약
+
+| 동작 | 지원 | 비고 |
+|---|---|---|
+| **Android Auto (유선)** | ✅ | USB 케이블만 꽂으면 자동 실행. 1280×720·터치. 폰 개발자 설정에서 `알 수 없는 출처` 허용 필요 |
+| **Apple CarPlay (무선)** | ✅ | **CarLinkit CPC200-CCPA** 동글. 아이폰은 순정 BT 직결(`DHCP_BT_AUDIO=1`) 권장 |
+| **iPhone USB 화면 미러링 (보기 전용)** | ⚠️ iOS 16 이하 | 동글 없이 USB 직결. iOS 17/18은 Apple USB Valeria 차단으로 미지원 |
+| **순정 HUD 길 안내** | ✅ | AA/CarPlay 회전 화살표·남은 거리·도로명·300m 정밀 게이지. 순정 AppNavi 안내 중에는 순정 HUD 우선(양보). AA 화면 중 순정 제한속도 아이콘(`0x01E5`) 숨김·복귀 |
+| **계기판 iPod 표시** | ✅ | 곡 제목·가수·재생시간·비례폭 마키 스크롤. 순정 라디오/BT 재생 시 양보 |
+| **화면 · 카메라 안전** | ✅ | 후진 R → 순정 후방카메라 즉시 최우선(`<=100ms`), D 복귀. 헤드라이트 연동 주·야간 다크모드 |
+| **핸들 · 콘솔 버튼** | ✅ 부분 | DIS 조그(회전·방향·확인), DIS BACK 짧게=뒤로 / 0.65초 길게=Gemini, 핸들 음성버튼(Gemini/Siri), 물리 HOME/NAVI/RADIO/SETUP·DIS HOME/NAVI 전환, 통화 화면(`AppBtPhone`) 보호. 핸들 볼륨↑/↓·음소거는 관찰만 하고 건드리지 않음(순정 앰프 경로) |
+| **핸들 이전/다음곡 · 재생/정지** | ❌ 미매핑 | `dh-ui.py`에 AA 키코드 매핑 없음 — [실차 기능 테스트 체크리스트](docs/car-feature-checklist.md)에서 확인 후 매핑 추가 대상 |
+| **안내음 믹스 · 순정 음성 겹침 차단** | ✅ | 순정 내비 음량 연동, 안내음 종료 ~1초 내 원복. AA/CarPlay 화면 중 순정 내비 음성 차단·HUD 아이콘 숨김, `AppNavi` nice +10 |
+| **내장 마이크** | 🔧 진행 중 | 차량 I2S 마이크(`aa-mic.sh`/`cp-mic.sh`). BT 직결 모드(`DHCP_BT_AUDIO=1`)는 순정 HFP 마이크 |
+| **순정 복원** | ✅ | `Patch-SD [2]` + 차량 `[업데이트]` 1회 → `DH FACTORY STOCK RESTORED OK!` |
+
+## 🔎 실차 로그 점검 (Windows)
+
+저장소 압축을 풀고 `sd_patch` 폴더의 도구를 사용하세요. Windows PowerShell 5.1 이상에서 실행하며, 분석은 PC에서 한 번만 수행합니다. 별도 설치나 인터넷 연결은 필요 없습니다.
+
+| 입력 | 실행 방법 | 결과 |
+|---|---|---|
+| 내비 SD카드 | [Collect-Logs.cmd](sd_patch/Collect-Logs.cmd) 더블클릭 | 창에 결과 표시, ZIP에 `diagnostics.txt`와 수집 범위 `coverage.txt` 포함 |
+| 기존 DH 로그 ZIP | [Check-Logs.cmd](sd_patch/Check-Logs.cmd)에 ZIP을 끌어 놓거나 더블클릭 후 선택 | 원본 ZIP을 변경하지 않고 창에 결과 표시 |
+
+- 차량에는 기존 로그 수집만 유지됩니다. SD가 읽기 전용이면 SD 사본이 최신 상태가 아닐 수 있습니다. 수집 시각과 파일명을 먼저 확인하세요.
+- `WARN`은 오류나 불완전한 기록, `SEEN`은 동작 기록, `UNKNOWN`은 판단 근거 부족입니다. AA 연결, 영상, HUD, 안내음, 설치·복구를 해당 파일에서 검사합니다. 이전 로그와 복구 전 사본은 분리하며 합산하지 않습니다.
+- 로그에 Bundle B 동작이 기록돼 있으면 `B1`(디코더 복구 grace 9초·긴급 IDR 펄스), `B2`(네이티브 디코더 90초 TTL 재시도·legacy 폴백), `B4`(OEM 경로 안내 양보·가드 TTL 재시도), `B5`(AAHU_MIX_TAIL_MS·믹스 on/off 구간) 항목을 추가로 표시합니다. 기록이 없으면 이 줄은 나오지 않습니다.
+- `diag-logs.txt`는 마지막 스냅샷을 분석합니다. 최근 로그 일부에는 이전 연결 기록이 섞일 수 있습니다. 지도 앱별 실제 HUD 방향·거리와 렉시콘 출력 음질은 실차에서 확인하세요.
+- ZIP에는 목적지, 도로명, 곡명, 실행 중인 앱 등 개인 정보가 남을 수 있습니다. 공유 전에 내용을 확인하세요.
+
+## 🐛 버그 제보 & 차량 로그 보내기 (개선 참여)
+
+사용 중 끊김·마이크·HUD·화면 문제나 개선 의견이 있으면 **차량 로그 1개**만 올려주시면 빠르게 개선할 수 있습니다!
+
+1. 주행 후 시동을 끄기 전에 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`** 를 1번 누릅니다. *(순정 지도 보호를 위해 주행 중에는 SD에 쓰지 않고, 정차 후 업데이트 시 최신 로그를 SD로 안전하게 복사합니다)*
+2. 차량에서 뺀 SD카드를 PC에 꽂습니다.
+3. `sd_patch` 폴더 안의 **`Collect-Logs.cmd`** 를 더블클릭합니다.
+   * 바탕화면에 **`DH_Logs_날짜.zip`** 파일이 자동 생성됩니다. *(휴대폰 시리얼·블루투스/MAC 주소·IP·이메일·휴대폰 번호·토큰 값은 자동 가림 처리)*
+   * ⚠️ **자동 가림은 완전하지 않습니다.** 로그에는 목적지·도로명·곡명 같은 사용 정보, `myip.sh` 내용, 실행 중인 앱(`ps`) 목록 등이 남아 있을 수 있으니 **공개 이슈에 올리기 전 ZIP 내용을 한 번 확인**해 주세요.
+4. 이 페이지 위쪽 **`Issues`** → **`New issue`** → **`🐛 버그 제보 / 차량 로그 제출`** 클릭 후, 바탕화면의 ZIP 파일 1개를 글쓰기 창에 끌어다 놓아주세요!
+
+<details>
+<summary>🛠️ 설치 방법 상세 (5단계 · 약 3분)</summary>
 
 ### 1단계. 패치 파일 내려받기
 * 오른쪽 **`Releases`** 에서 **`Genesis_DH_CarPlay_AA_R1.1.1.zip`** 을 클릭해 내려받습니다. *(또는 오른쪽 위 초록색 **`<> Code`** → **`Download ZIP`**)*
@@ -78,9 +115,10 @@
 2. 차량 화면에서 **`홈` → `설정` → `시스템 정보` → `업데이트`** 를 **딱 1번** 누릅니다.
 3. 화면 위쪽에 초록색 **`PATCH INSTALLED OK!`** 안내가 뜨면 설치 완료! *(재시동 후 바로 사용 가능)*
 
----
+</details>
 
-## 🚗 차량에서 쓰는 법
+<details>
+<summary>🚗 차량에서 쓰는 법 (AA·CarPlay·미러링·버튼·후방카메라)</summary>
 
 * **안드로이드 폰 (Android Auto · 유선)**: USB 케이블만 꽂으면 자동 실행됩니다.
 * **아이폰 (CarPlay · 무선 — 순정 블루투스 직결 권장)**: **CarLinkit CPC200-CCPA** 동글을 차 USB에 꽂고 아이폰 블루투스/CarPlay 연결.
@@ -93,8 +131,10 @@
 * **순정 화면 ↔ 전환**: 차량 **`HOME` / `NAVI` / `RADIO` / `SETUP`** 버튼으로 순정 이동, 순정 홈 버튼 옆의 **Android Auto**(A 모양 화살표) / **CarPlay**(고리와 재생 화살표) 아이콘 버튼으로 다시 복귀. *(CarPlay도 연결 시 Android Auto와 동일하게 자동 화면 전환)*
 * **안내음 크기 & 순정 겹침 방지**: 안내음 크기는 순정 내비 설정의 **음성안내** · **알림소리** 음량으로 조절합니다(화면 볼륨 바는 기본 숨김). AA·CarPlay 화면이 떠 있는 동안 순정 내비 음성과 HUD 순정 제한속도 아이콘이 자동으로 가려지고 순정 내비(`AppNavi`) CPU 우선순위만 `nice +10`으로 낮춰 **720p 무드롭 영상과 스마트 크루즈(SCC) 도로 정보를 동시에 유지**하며, 순정 화면·후방카메라로 나가면 즉시 원복됩니다.
 
+</details>
+
 <details>
-<summary>⚙️ 고급 설정 / 개별 기능 끄기 (필요할 때만 사용)</summary>
+<summary>⚙️ 고급 설정 / 개별 기능 끄기</summary>
 
 | 기능 | 변경 / 끄는 방법 (`dhcp.conf`는 SD `CP_INSTALL/dhcp.conf`에 넣어도 바로 적용) |
 |---|---|
@@ -114,24 +154,24 @@
 | 일부 차량 후방카메라 색감 이상(분홍/녹색) 시 Xv Blend 포트 우회 | CarPlay: `CP_INSTALL\dhcp.conf`에 `DHCP_XV_PORT=64` / AA: `AA_INSTALL\aahu.conf`에 `AAHU_XV_PORT=64` |
 | 화면 우측 상단 볼륨 바 다시 표시 | SD `AA_INSTALL` 또는 `CP_INSTALL` 폴더에 빈 파일 `show-volpill` |
 
+**AA 설정** (`sd_patch/payload/AA_INSTALL/aahu.conf.example` 참고, SD `AA_INSTALL\aahu.conf`를 UTF-8로):
+
+| 설정 | 기본 | 설명 |
+|---|---|---|
+| `AAHU_DPI` | `180` | AA 화면 배율 (80~320) |
+| `AAHU_MIX_TAIL_MS` | `200` | AA 안내음 종료 뒤 스피커 믹스(`0x70`) 유지 꼬리(ms), 20~1000. 무효값은 200으로 폴백 |
+| `AAHU_HUD_TX` | `1` | `0`이면 HUD CAN 송신을 끄고 관찰만 |
+| `AAHU_APP` | `DHSwitchHost` | AA 화면을 띄울 순정 앱 프록시 |
+| `AAHU_SCREEN` | `1280x720` | 터치 좌표 환산 기준 화면 크기 |
+| `AAHU_TOUCH` | 자동 | 터치 패널 `eventN` (event1/event2는 DIS 하드키/조그이므로 지정 금지) |
+| `AAHU_VOICE_DEV` | `plughw:0,0` | 안내 음성 출력 장치 |
+| `AAHU_VIDEO` | `gst-launch … ffdec_h264 ! xvimagesink` | 영상 재생 명령 (vaapisink는 EMGD 상단 핑크 버그 유발) |
+| `AAHU_QUIET` | `-q` | 비우면 상세 로그 |
+
 </details>
 
----
-
-## 🐛 버그 제보 & 차량 로그 보내기 (개선 참여)
-
-사용 중 끊김·마이크·HUD·화면 문제나 개선 의견이 있으면 **차량 로그 1개**만 올려주시면 빠르게 개선할 수 있습니다!
-
-1. 주행 후 시동을 끄기 전에 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`** 를 1번 누릅니다. *(순정 지도 보호를 위해 주행 중에는 SD에 쓰지 않고, 정차 후 업데이트 시 최신 로그를 SD로 안전하게 복사합니다)*
-2. 차량에서 뺀 SD카드를 PC에 꽂습니다.
-3. `sd_patch` 폴더 안의 **`Collect-Logs.cmd`** 를 더블클릭합니다.
-   * 바탕화면에 **`DH_Logs_날짜.zip`** 파일이 자동 생성됩니다. *(휴대폰 시리얼·블루투스/MAC 주소·IP·이메일·휴대폰 번호·토큰 값은 자동 가림 처리)*
-   * ⚠️ **자동 가림은 완전하지 않습니다.** 로그에는 목적지·도로명·곡명 같은 사용 정보, `myip.sh` 내용, 실행 중인 앱(`ps`) 목록 등이 남아 있을 수 있으니 **공개 이슈에 올리기 전 ZIP 내용을 한 번 확인**해 주세요.
-4. 이 페이지 위쪽 **`Issues`** → **`New issue`** → **`🐛 버그 제보 / 차량 로그 제출`** 클릭 후, 바탕화면의 ZIP 파일 1개를 글쓰기 창에 끌어다 놓아주세요!
-
----
-
-## ↩️ 원래 순정 상태로 되돌리기
+<details>
+<summary>↩️ 원래 순정 상태로 되돌리기 (완전 복원 · 이전 버전 롤백)</summary>
 
 > ⚠️ **중요**: `Patch-SD.cmd → [2]`만 실행하고 차량 `업데이트`를 하지 않으면 **SD카드만** 정리되고 차량 내부(`/rw_data/aahu`·`dhcp`·`imirror`, `myip.sh` 시작 훅)는 그대로 남아 **재시동해도 AA/CarPlay가 계속 실행**됩니다. 아래 3~4단계까지 꼭 진행하세요.
 
@@ -147,30 +187,30 @@
 
 > 💡 더 자세한 그림 설명서는 `sd_patch` 폴더 안의 **`설치설명서.html`** 을 더블클릭해 보세요.
 
----
-
-<details>
-<summary>🔧 개발자·기술 정보 보기 (클릭해서 펼치기)</summary>
-
-* **대상 기종**: 2015 한국형 제네시스 DH 9.2" DIS 2세대 (Intel Atom i686, MeeGo 1.2, Linux 2.6.37, Python 2.6, glibc 2.15, `DH.KOR.SOP.10.065`)
-* **최신 버전**: `aahu 2026-12-29 R1.1.2 (v8.4)` / `dhcp 2026-12-25 R1.1.1 (v8.3)` / `imirror 2026-12-23 v1.5`
-* **주요 기능**: 최신 FFmpeg 4.4.9 SSSE3 네이티브 XvShm 디코더(`dh-h264dec`, **720p HD 무드롭 — 실차 AA 20~30 FPS · CarPlay 19.3~20.0 FPS 0 drops**), **무-시그널 `AppNavi` 스레드별 `nice +10` CPU 양보**(스마트 크루즈 1Hz 도로정보 유지 + `AppNavi` 크래시/중복 실행 원천 차단), CarPlay **연결 시 0.3초 자동 전환** · **VideoFocus(`501`/`12`) 즉시 복귀** · **AA 동일 화면 우선순위** · **HUD TBT 연동(`DHCP_DASHINFO=7`, 2023+ 동글 펌웨어)** · **아이폰 자체 마이크(`DHCP_MIC_OWNER=phone`)**, **AA·CarPlay 화면 중 순정 내비 음성 차단(`AAHU_NAVI_MUTE` / `DHCP_NAVI_MUTE`) & HUD 순정 제한속도(`0x01E5`) 숨김**, `MediaAck` 백프레셔, **DIS 조그다이얼 & 핸들 음성버튼**, **순정 내비 음량으로 안내음 조절(화면 볼륨 바 기본 숨김) + ALSA Line-Out 자동 언뮤트**, **CarPlay AUX 동시 출력(`0x70` 믹스) 및 BT 직결 무-메아리·HFP 분리**, 순정 HUD TBT 연동(ADAS/SCC CAN 송신 전면 차단), 무-끊김 AA·CarPlay 안내음성 스트리머, 차량 I2S 마이크 클럭(`libDHAVN_gpioCtl` `0x741b`/`0x741c`) 안전 제어 및 순정 `card 1` 점유 보호, 헤드라이트 동기 자동 주·야간 다크모드, 우측 세로 볼륨 OSD, 16KB 단일 URB USB 안정화.
-* **수동 복사 설치**: SD카드 루트의 기존 `AppUpgrade`를 `AppUpgrade.stock.bak`으로 이름 변경 후 `sd_patch/payload/`의 `AppUpgrade`, `AA_INSTALL`, `CP_INSTALL`, `IM_INSTALL` 항목 복사.
-* **폴더 구성**: `androidauto/`(AA·`dh-h264dec` C 소스·LGPL 고지·빌드), `carplay/`(CarPlay C 소스·빌드), `imirror/`(아이폰 USB 미러링 C 소스·테스트), `sd_patch/`(SD 자동 패처·로그 수집기·페이로드·설치설명서·기술기록·진단도구).
+> [!TIP]
+> **⏪ 이전 버전으로 되돌리기 / 완전 순정 복원 (`recover`)**
+> * **이전 버전 롤백**: GitHub **[전체 릴리즈 목록](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases)**(예: [`R1.0.1`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.1) · [`R1.0.0`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.0))에서 원하는 버전의 ZIP을 받아 `Patch-SD.cmd` → **`1`** 실행 후, 차량에서 **`업데이트` 1회** 누르면 즉시 해당 버전으로 돌아갑니다.
+> * **완전 순정 복원 (`recover`)**: **[`recover` 릴리즈](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/recover)** (`Genesis_DH_Recover_Stock.zip`)의 **`Patch-Recover-SD.cmd`** 를 실행(또는 `AppUpgrade` 1개만 SD 최상위에 복사)한 뒤 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`를 1회** 누르면 차량 내부(`/rw_data`, `myip.sh`)와 SD카드 패치 파일이 모두 제거되어 **100% 공장 순정 상태**로 돌아갑니다. *(복원 전 기존 로그는 `DH_LOGS\`에 자동 보존)* 릴리즈 ZIP을 통째로 푼 경우에는 **`Patch-SD.cmd` → `2`** 만으로도 같은 완전 복원(내부 동봉 `recover\AppUpgrade` 배치)이 됩니다.
 
 </details>
 
----
+<details>
+<summary>🧭 로드맵 — 앞으로 개선할 내용</summary>
 
-## 🙏 참고 및 감사의 글 (Acknowledgements)
+> 여러분이 올려주시는 **`Collect-Logs.cmd` 차량 로그**를 바탕으로 우선순위를 정합니다. `R1.0.0`에서는 720p 무드롭(AA 20~30 FPS · CarPlay 19.3~20.0 FPS), CarPlay 자동 전환, `AppNavi nice +10` 안정화가 완료되었으며, 아래 항목을 후속 릴리즈(`R1.1.0+`)에서 이어서 개선합니다.
 
-본 프로젝트의 **`R1.1.0`** 고도화(HUD 목적지·남은 거리/시간·300m 정밀 게이지, 계기판 iPod 미디어 표시 및 비례폭 마키 스크롤, 순정 경로탐색 `0x09` 일시정지·`status 0` 400ms 디바운스, 그리고 2014 DH 순정 `MixVideoDecoderH264 ! MixVideoSink` 하드웨어 가속 활용 단서)는 **2018년식 제네시스 G80 순정 GCS를 2014~2015 DH에 이식해 실차 검증 결과를 오픈소스로 공개해 주신 [`emrdole-kr/genesis-dh-g80-gcs-aa`](https://github.com/emrdole-kr/genesis-dh-g80-gcs-aa) (MIT License)** 프로젝트의 연구 성과와 실차 프로토콜 분석을 깊이 참고하여 우리 순정 비침습(`aahu` + `dhcp` + `aa-hud.py`) 아키텍처에 맞게 독자 재구현했습니다.
+| 순서 | 개선할 것 | 지금 상태 | 다음 단계 |
+|---|---|---|---|
+| **1** | **차량 내장 마이크 완성 (AA Gemini · CarPlay Siri)** | `R1.0.0`에서 I2S 클럭(`0x741b`/`0x741c`) 안전 제어 완료; BT 직결 모드(`DHCP_BT_AUDIO=1`)는 순정 HFP 마이크 사용 가능 | 순정 `UIStateManagerDaemon` 루프 마이크 아날로그 스위치 제어(`LgeDBus_SetPhoneMicControl` 등) 분석 후 AA/CP 내장 마이크 완전 개통 |
+| **2** | **안내 중 노브로 안내음 크기 조절** (Android Auto·CarPlay 공통) | 현재는 순정 내비 설정 음량과 연동되며 노브는 메인 음량만 조절 | `0x0211` 52바이트 응답 diff 확정 후 안내 중에만 노브로 순정 내비 음량 조절 |
+| **3** | **핸들 음성버튼으로 Gemini·Siri 부르기** | 순정 음성인식이 열림 (`micom.system` + `afw.iface` 진단 적용) | 버튼 입력 로그 기반 Gemini·Siri 직접 트리거 연결 |
+| **4** | **CarPlay 길 안내 HUD & DPI (동글 펌웨어)** | `R1.0.0` 구현 완료 (`DHCP_DASHINFO=7`, `DHCP_DPI=100`); 2022.04 구형 동글은 미지원 | 2023+ 동글 펌웨어 실차 로그 기반 미세 보정 |
+| **5** | **CarPlay 두 손가락 확대, 나머지 순정 버튼, HUD 특수 아이콘** | 기본 회전·유턴·회전교차로 지원 | 1~4번 완료 후 순차 확장 |
 
-귀중한 실차 분석과 프로토콜 지식을 커뮤니티에 아낌없이 공유해 주신 **`emrdole-kr`** 님께 진심으로 감사드립니다.
+</details>
 
----
-
-## ✅ 지금까지 개선된 내용 (`v1` → `R1.1.0`)
+<details>
+<summary>🗂️ 변경 이력 — v1 → R1.1.0 (한눈에 보기 · 버전별 상세)</summary>
 
 ### 한눈에 보기 (`R1.1.0` 정식 릴리즈 현황)
 
@@ -277,23 +317,10 @@
 * **내비 안내음성 & 마이크**: `aa-mix.py` 사전 예열(첫 음절 잘림 제거) + 비동기 드레인·150ms 테일 홀드(음성 종료 시 영상 2초 멈춤 제거) + 내비 음성 알림음 선점, Gemini/Siri 온디맨드 마이크(`32ms` 저지연 청크 + 부팅 1회 `amixer` 캐시).
 * **다중 AI 교차검증**: Gemini Carbon · Codex (`gpt-6.3-astra xhigh`) · Claude (`opus-5-6`, `fable-5-2`) 반복 전수검사 및 결함·보안 수정 완료.
 
----
+</details>
 
-## 🚀 앞으로 개선할 내용 (로드맵)
-
-> 여러분이 올려주시는 **`Collect-Logs.cmd` 차량 로그**를 바탕으로 우선순위를 정합니다. `R1.0.0`에서는 720p 무드롭(AA 20~30 FPS · CarPlay 19.3~20.0 FPS), CarPlay 자동 전환, `AppNavi nice +10` 안정화가 완료되었으며, 아래 항목을 후속 릴리즈(`R1.1.0+`)에서 이어서 개선합니다.
-
-| 순서 | 개선할 것 | 지금 상태 | 다음 단계 |
-|---|---|---|---|
-| **1** | **차량 내장 마이크 완성 (AA Gemini · CarPlay Siri)** | `R1.0.0`에서 I2S 클럭(`0x741b`/`0x741c`) 안전 제어 완료; BT 직결 모드(`DHCP_BT_AUDIO=1`)는 순정 HFP 마이크 사용 가능 | 순정 `UIStateManagerDaemon` 루프 마이크 아날로그 스위치 제어(`LgeDBus_SetPhoneMicControl` 등) 분석 후 AA/CP 내장 마이크 완전 개통 |
-| **2** | **안내 중 노브로 안내음 크기 조절** (Android Auto·CarPlay 공통) | 현재는 순정 내비 설정 음량과 연동되며 노브는 메인 음량만 조절 | `0x0211` 52바이트 응답 diff 확정 후 안내 중에만 노브로 순정 내비 음량 조절 |
-| **3** | **핸들 음성버튼으로 Gemini·Siri 부르기** | 순정 음성인식이 열림 (`micom.system` + `afw.iface` 진단 적용) | 버튼 입력 로그 기반 Gemini·Siri 직접 트리거 연결 |
-| **4** | **CarPlay 길 안내 HUD & DPI (동글 펌웨어)** | `R1.0.0` 구현 완료 (`DHCP_DASHINFO=7`, `DHCP_DPI=100`); 2022.04 구형 동글은 미지원 | 2023+ 동글 펌웨어 실차 로그 기반 미세 보정 |
-| **5** | **CarPlay 두 손가락 확대, 나머지 순정 버튼, HUD 특수 아이콘** | 기본 회전·유턴·회전교차로 지원 | 1~4번 완료 후 순차 확장 |
-
----
-
-## 📋 실차 로그 수집 오류 및 `v7.4` 개선 상세 내역 (초기 7가지 확인사항)
+<details>
+<summary>📋 실차 로그 수집 오류 및 v7.4 개선 상세 내역 (초기 7가지 확인사항)</summary>
 
 > ℹ️ 아래 표는 초기 `v7.4` 실차 로그 개선 기록입니다. 이후 `v7.5~v7.10`에서 영상은 네이티브 `dh-h264dec` 720p 디코더로, 볼륨은 순정 내비 음량 연동(화면 볼륨 바 기본 숨김)으로, 오디오는 `AAHU_NAVI_MUTE`/`DHCP_NAVI_MUTE` 가드로 한 단계 더 고도화되었습니다.
 
@@ -306,3 +333,35 @@
 | **5** | **DIS 조그다이얼 & 하드키 미연동** | 실차 `keyobs` 수집 확정: `event2 code=1 val=±1`(좌/우), `event1 code=82`(클릭), `36`(뒤로), `37`(홈). 클릭 시 1.1초 뒤 배경 순정창 오작동 확인. | 조그 좌/우(`r -1/+1`), 클릭(`DPAD_CENTER=23`), 뒤로(`BACK=4`), 홈(안전 탈출) 연동. `event1`/`event2` 비독점 안전 가드 + 클릭/뒤로 후 1.8초 배경 순정창 전환 흡수 + 키 릴리즈(`UP`) 보장. | **해결 완료** |
 | **6** | **내장 마이크 미동작 & 핸들 음성버튼 순정 `AppVR` 열림** | 핸들 음성버튼이 순정 `AppVR`을 실행해 AA를 이탈시킴. 마이크 실패 원인이 `/tmp`에만 남아 재부팅 시 유실됨. | AA 활성 중 `AppVR`/`AppVoice` 가로채기 → `KEYCODE_SEARCH(84)`(Gemini) 전송 + 5~10초 뒤 `AppVR` 자동 종료 시 AA 유지. `plughw:0,0` 즉시 실패 시 `plughw:1,0`(`ml7213i2s`) 자동 폴백 + `/rw_data/aahu/mic-diag.log` 영구 기록 + 부팅 시 `amixer -c 0/-c 1` 덤프. | **1차 적용 (실차 로그 최종 확인)** |
 | **7** | **홈 탈출 함정 / 야간모드 미반영 / 연결 지연 / SD 안전성** | `AppHomeMenu` 진입 시 자동 AA 재진입 함정; `LgeDBus_AskLcdSetInfoValue` 응답 폐기; AOA 1초 폴링·매번 `gst-inspect`; `/navi` 읽기전용 시 `op-latest.log` SD 미복사. | `AppHomeMenu` 자동 재진입 제거; `AskLcdSetInfoValue` 동기 조회로 부팅 즉시 주·야간 반영; 250ms 고속 AOA 폴링 + GStreamer 캐시 사전 워밍 + 대기 `25초`/펄스 `5.5초`; 주행 중 `/navi` 강제 RW 리마운트 차단(순정 지도 보호) 및 `AppUpgrade` 정차 시 `op-latest.log`·`mic-diag.log`·`/tmp/aa-*` 일괄 SD 복사. | **해결 완료** |
+
+</details>
+
+<details>
+<summary>🙏 참고 및 감사의 글 (Acknowledgements)</summary>
+
+본 프로젝트의 **`R1.1.0`** 고도화(HUD 목적지·남은 거리/시간·300m 정밀 게이지, 계기판 iPod 미디어 표시 및 비례폭 마키 스크롤, 순정 경로탐색 `0x09` 일시정지·`status 0` 400ms 디바운스, 그리고 2014 DH 순정 `MixVideoDecoderH264 ! MixVideoSink` 하드웨어 가속 활용 단서)는 **2018년식 제네시스 G80 순정 GCS를 2014~2015 DH에 이식해 실차 검증 결과를 오픈소스로 공개해 주신 [`emrdole-kr/genesis-dh-g80-gcs-aa`](https://github.com/emrdole-kr/genesis-dh-g80-gcs-aa) (MIT License)** 프로젝트의 연구 성과와 실차 프로토콜 분석을 깊이 참고하여 우리 순정 비침습(`aahu` + `dhcp` + `aa-hud.py`) 아키텍처에 맞게 독자 재구현했습니다.
+
+귀중한 실차 분석과 프로토콜 지식을 커뮤니티에 아낌없이 공유해 주신 **`emrdole-kr`** 님께 진심으로 감사드립니다.
+
+</details>
+
+<details>
+<summary>🔧 개발자·기술 정보</summary>
+
+* **대상 기종**: 2015 한국형 제네시스 DH 9.2" DIS 2세대 (Intel Atom i686, MeeGo 1.2, Linux 2.6.37, Python 2.6, glibc 2.15, `DH.KOR.SOP.10.065`)
+* **최신 버전**: `aahu 2026-12-29 R1.1.2 (v8.4)` / `dhcp 2026-12-25 R1.1.1 (v8.3)` / `imirror 2026-12-23 v1.5`
+* **주요 기능**: 최신 FFmpeg 4.4.9 SSSE3 네이티브 XvShm 디코더(`dh-h264dec`, **720p HD 무드롭 — 실차 AA 20~30 FPS · CarPlay 19.3~20.0 FPS 0 drops**), **무-시그널 `AppNavi` 스레드별 `nice +10` CPU 양보**(스마트 크루즈 1Hz 도로정보 유지 + `AppNavi` 크래시/중복 실행 원천 차단), CarPlay **연결 시 0.3초 자동 전환** · **VideoFocus(`501`/`12`) 즉시 복귀** · **AA 동일 화면 우선순위** · **HUD TBT 연동(`DHCP_DASHINFO=7`, 2023+ 동글 펌웨어)** · **아이폰 자체 마이크(`DHCP_MIC_OWNER=phone`)**, **AA·CarPlay 화면 중 순정 내비 음성 차단(`AAHU_NAVI_MUTE` / `DHCP_NAVI_MUTE`) & HUD 순정 제한속도(`0x01E5`) 숨김**, `MediaAck` 백프레셔, **DIS 조그다이얼 & 핸들 음성버튼**, **순정 내비 음량으로 안내음 조절(화면 볼륨 바 기본 숨김) + ALSA Line-Out 자동 언뮤트**, **CarPlay AUX 동시 출력(`0x70` 믹스) 및 BT 직결 무-메아리·HFP 분리**, 순정 HUD TBT 연동(ADAS/SCC CAN 송신 전면 차단), 무-끊김 AA·CarPlay 안내음성 스트리머, 차량 I2S 마이크 클럭(`libDHAVN_gpioCtl` `0x741b`/`0x741c`) 안전 제어 및 순정 `card 1` 점유 보호, 헤드라이트 동기 자동 주·야간 다크모드, 우측 세로 볼륨 OSD, 16KB 단일 URB USB 안정화.
+* **수동 복사 설치**: SD카드 루트의 기존 `AppUpgrade`를 `AppUpgrade.stock.bak`으로 이름 변경 후 `sd_patch/payload/`의 `AppUpgrade`, `AA_INSTALL`, `CP_INSTALL`, `IM_INSTALL` 항목 복사.
+* **폴더 구성**: `androidauto/`(AA·`dh-h264dec` C 소스·LGPL 고지·빌드), `carplay/`(CarPlay C 소스·빌드), `imirror/`(아이폰 USB 미러링 C 소스·테스트), `sd_patch/`(SD 자동 패처·로그 수집기·페이로드·설치설명서·기술기록·진단도구).
+
+</details>
+
+<details>
+<summary>⚠️ 면책 · 라이선스</summary>
+
+* 본 프로젝트는 **현대자동차(주)·제네시스·LG전자·Google·Apple·CarLinkit과 어떠한 공식 제휴·승인·보증 관계도 없습니다.**
+* 제작자 및 기여자는 본 소프트웨어의 동작·안정성·특정 목적 적합성에 대해 어떠한 명시적·묵시적 보증도 하지 않습니다. (`MIT License`, "AS IS")
+* **본 파일을 다운로드하거나 설치하는 것은 위 면책 조항 전체에 동의한 것으로 간주됩니다.** 동의하지 않으시면 다운로드 및 설치를 중단해 주세요.
+* **라이선스**: 이 저장소의 [LICENSE](LICENSE)는 **MIT License**입니다. `androidauto/`의 네이티브 디코더(`dh-h264dec`, FFmpeg 기반) 관련 LGPL 고지는 [FFMPEG-LGPL-NOTICE.txt](androidauto/src/FFMPEG-LGPL-NOTICE.txt)를 참고하세요.
+
+</details>
