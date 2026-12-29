@@ -994,6 +994,30 @@ def _hud_quiet_locked(on):
     except Exception:
         pass
 
+# B1 decoder-recovery grace: aahu's VideoFocus pulse (5 s cooldown) + decoder respawn + IDR keyframe can take
+# several seconds, so AA waits 9.0 s before declaring the session dropped; CarPlay keeps the original 3.0 s.
+VID_LOST_GRACE = 9.0 if MODE == 'aa' else 3.0
+VID_GRACE_MAX_EXTEND = 3        # while a decoder is actively (re)starting, extend the grace at most this many times
+# Files written/refreshed by aa-video.sh (and aahu for rc=31 transient restarts) while an AA video sink starts.
+AA_DECODER_MARKER_FILES = ('/tmp/aa-active-dec', '/tmp/aa-nativedec-transient')
+
+
+def _aa_decoder_recently_started(max_age=None):
+    # True when a marker shows an AA decoder was (re)started within max_age: the session is alive, only video is recovering.
+    if MODE != 'aa':
+        return False
+    if max_age is None:
+        max_age = VID_LOST_GRACE
+    now = time.time()
+    for path in AA_DECODER_MARKER_FILES:
+        try:
+            if os.path.exists(path) and (now - os.path.getmtime(path)) <= max_age:
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def check_not_shown():
     # Backstop for every path that takes the picture away without resume_appnavi() (e.g. the stock media screen path)
     if state['ui_shown'] or not (_quiet['on'] or _navi_managed()):
@@ -1002,7 +1026,7 @@ def check_not_shown():
     now = time.time()
     if _quiet['hidden'] <= 0.0 or now < _quiet['hidden']:
         _quiet['hidden'] = now
-    elif now - _quiet['hidden'] >= 4.0:         # longer than the 3 s decoder-recovery grace
+    elif now - _quiet['hidden'] >= VID_LOST_GRACE + 1.0:   # longer than the decoder-recovery grace
         _quiet['hidden'] = 0.0
         resume_appnavi('projection not shown')
 
@@ -3000,6 +3024,7 @@ def main():
     last_gst_scan_ts = 0.0
     gst_scan_cached = False
     vid_lost_since = 0.0
+    vid_grace_extend = 0
     prev_real_video = 0
     scan_had_xev = True
     last_cls_audit_ts = 0.0
@@ -3625,6 +3650,7 @@ def main():
                         now_vl = time.time()
                         if vid_lost_since <= 0.0 or now_vl < vid_lost_since:
                             vid_lost_since = now_vl
+                            vid_grace_extend = 0
                             # No picture, no input: the driver sees the stock UI now, so touch, DIS keys, and opt-in
                             # AppNavi must be restored at once. Only host_win + init_win stay up for aahu recovery.
                             set_ui_shown(False)
@@ -3633,19 +3659,28 @@ def main():
                             hide_vol()
                             nvol_mapped, last_nvol_raise_ts = set_nvol(False, top_view_win)
                             libx.XFlush(dpy)
-                            log('video window disappeared -> holding host for 3.0s decoder-recovery grace')
-                        elif now_vl - vid_lost_since >= 3.0:
-                            vid_lost_since = 0.0
-                            user_active, host_mapped, init_mapped, marker_mapped, video_was_live, last_deactivate_ts = deactivate(
-                                '%s session dropped' % MODE.upper())
-                            vr_intercept_active = False
-                            nvol_mapped, last_nvol_raise_ts = set_nvol(False, top_view_win)
-                            if MODE in ('aa', 'cp'):
-                                session_lost = True
-                                if MODE == 'aa' or (not aa_manual_exit):
-                                    auto_activate_pending = True
+                            log('video window disappeared -> holding host for %.1fs decoder-recovery grace' % VID_LOST_GRACE)
+                        elif now_vl - vid_lost_since >= VID_LOST_GRACE:
+                            if vid_grace_extend < VID_GRACE_MAX_EXTEND and _aa_decoder_recently_started():
+                                # aahu is (re)starting the decoder: the AA session is alive, do not drop it.
+                                vid_grace_extend += 1
+                                vid_lost_since = now_vl
+                                log('decoder restart active -> keeping %s session (extend %d/%d, grace %.1fs)' % (
+                                    MODE.upper(), vid_grace_extend, VID_GRACE_MAX_EXTEND, VID_LOST_GRACE))
+                            else:
+                                vid_lost_since = 0.0
+                                vid_grace_extend = 0
+                                user_active, host_mapped, init_mapped, marker_mapped, video_was_live, last_deactivate_ts = deactivate(
+                                    '%s session dropped' % MODE.upper())
+                                vr_intercept_active = False
+                                nvol_mapped, last_nvol_raise_ts = set_nvol(False, top_view_win)
+                                if MODE in ('aa', 'cp'):
+                                    session_lost = True
+                                    if MODE == 'aa' or (not aa_manual_exit):
+                                        auto_activate_pending = True
                 elif real_video_viewable:
                     vid_lost_since = 0.0
+                    vid_grace_extend = 0
 
             if stock_media_up and (not user_active):
                 if cp_exit_requested:

@@ -62,7 +62,8 @@ function Get-SnapshotReport([string]$Text) {
             $msg = $Matches[2]
             if ($msg -match '^TLS up:') { $tls++ }
             if ($msg -match '^session ended: tls handshake') { $failed++ }
-            if ($msg -match '^FATAL\b') { $fatal++ }
+            # 'FATAL-WARN: ...' (thread creation) is not fatal; aahu die() logs 'FATAL <reason>'.
+            if ($msg -match '^FATAL ') { $fatal++ }
             if ($msg -match '^video stats:') {
                 if ($msg -match '\bframes=[1-9]\d*') { $frames++ }
                 if ($msg -match '\bdrops=(\d{1,10})\b') { $drops += [long]$Matches[1] }

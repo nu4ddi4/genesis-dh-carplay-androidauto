@@ -56,6 +56,17 @@ class AutoCheck(unittest.TestCase):
         for part in ['협상 실패 1', '드롭 12', '불완전 1', '통신 오류 1', '누락 1 / 출력 오류 1 / 경로 오류 1']:
             self.assertIn(part, report)
 
+    def test_fatal_warn_lines_are_not_counted_as_fatal(self):
+        # aahu.c logs 'FATAL-WARN: ...' when a worker thread cannot start; only die() writes 'FATAL <reason>'.
+        aa = AA + ('[7.000] FATAL-WARN: vwr_thread creation failed\n'
+                   '[7.100] FATAL-WARN: voice_thread creation failed\n')
+        report = self.analyze({'DH_LOGS_op-latest.log': self.snapshot(aa, HUD)})
+        self.assertIn('[SEEN] AA  TLS 연결 1 / 협상 실패 0 / 치명 오류 0', report)
+        self.assertNotIn('[WARN] AA', report)
+        aa += '[8.000] FATAL oom\n'
+        report = self.analyze({'DH_LOGS_op-latest.log': self.snapshot(aa, HUD)})
+        self.assertIn('[WARN] AA  TLS 연결 1 / 협상 실패 0 / 치명 오류 1', report)
+
     def test_last_install_recovery_and_alsa(self):
         report = self.analyze({
             'cp-appupgrade.log': 'one or more bundles FAILED\nstart (uid=0)\nall bundles installed OK',

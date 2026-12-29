@@ -10,6 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 CAR = ROOT / 'androidauto/car'
+CP_CAR = ROOT / 'carplay/car'
 SRC = ROOT / 'androidauto/src'
 AA_PAYLOAD = ROOT / 'sd_patch/payload/AA_INSTALL'
 CP_PAYLOAD = ROOT / 'sd_patch/payload/CP_INSTALL'
@@ -64,6 +65,7 @@ class B1Grace(unittest.TestCase):
         body = (CAR / 'dh-ui.py').read_bytes()
         self.assertEqual(body, (AA_PAYLOAD / 'dh-ui.py').read_bytes())
         self.assertEqual(body, (CP_PAYLOAD / 'dh-ui.py').read_bytes())
+        self.assertEqual((CP_CAR / 'dh-ui.py').read_bytes(), (CP_PAYLOAD / 'dh-ui.py').read_bytes())
 
 
 class B2NativeTTL(unittest.TestCase):
@@ -239,6 +241,7 @@ class B4OemRouteFlag(unittest.TestCase):
         hud = (CAR / 'aa-hud.py').read_bytes()
         self.assertEqual(hud, (AA_PAYLOAD / 'aa-hud.py').read_bytes())
         self.assertEqual(hud, (CP_PAYLOAD / 'aa-hud.py').read_bytes())
+        self.assertEqual((CP_CAR / 'aa-hud.py').read_bytes(), (CP_PAYLOAD / 'aa-hud.py').read_bytes())
 
 
 class B5MixTail(unittest.TestCase):

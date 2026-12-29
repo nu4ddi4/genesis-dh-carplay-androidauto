@@ -24,11 +24,11 @@
 
 ## ⚡ 빠른 시작 (3단계)
 
-1. **SD 백업** — 차에서 쓰던 순정 내비 SD를 PC에 꽂아 루트를 폴더째 백업(최소 `.lge.upgrade.xml`, `GENESIS_DH_2014_DIS_Bluelink.ver`, `AppUpgrade` 3파일). `sd_patch`와 `recover`가 같은 상위 폴더에 오도록 ZIP을 통째로 푼다.
+1. **SD 백업** — 차에서 쓰던 순정 내비 SD를 PC에 꽂아 루트를 폴더째 백업(최소 `.lge.upgrade.xml`, `GENESIS_DH_2014_DIS_Bluelink.ver`, `AppUpgrade` 3파일). 받은 ZIP은 통째로 풀어 `sd_patch`와 `recover`가 같은 상위 폴더에 나란히 오게 한다 — 이 저장소(`needs-car-test`) ZIP은 `sd_patch\`·`recover\`가 함께 든 구조이고, 업스트림 `PAPA-H` Release ZIP은 `Patch-SD.cmd`·`payload\`가 ZIP 루트에 오는 평탄 구조다.
 2. **PC에서 패치** — `sd_patch\Patch-SD.cmd` → **`1`** (`CarPlay + Android Auto 패치 적용`) → `>>> 검증 결과: SD카드 패치 정상 (PASS) <<<` 확인 → `Patch-SD.cmd` → **`3`**으로 한 번 더 확인 → **하드웨어 안전하게 제거** 후 SD 분리.
 3. **차량에서 설치** — SD를 내비 슬롯에 꽂고 **주차 + 시동 ON** 상태에서 **`홈 > 설정 > 시스템 정보 > 업데이트` 1회** → 초록색 `DH CarPlay + AA PATCH INSTALLED OK!` / `Build: aahu 2026-12-29 R1.1.2 (v8.4)` → 재시동.
 
-- Release ZIP은 업스트림 `PAPA-H`의 Releases에서 받습니다: `Genesis_DH_CarPlay_AA_R1.1.1.zip` (또는 `<> Code` → `Download ZIP`).
+- **받는 곳**: 이 fork(`nu4ddi4/genesis-dh-carplay-androidauto`)에는 Releases가 없고 기본 브랜치 `main`은 업스트림 R1.1.1 원본입니다. 반드시 **[`needs-car-test` 브랜치](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/tree/needs-car-test)를 선택한 뒤** `<> Code` → `Download ZIP`(또는 [needs-car-test.zip](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/archive/refs/heads/needs-car-test.zip))으로 받으세요.
 - 해시 대조·`cp-appupgrade.log`/`diag-logs.txt` 확인·로그 판정·복구 리허설은 **[설치·복구 매뉴얼](docs/install-and-recovery-manual.md)**을 그대로 따라갑니다.
 
 <details>
@@ -95,14 +95,14 @@
 <summary>🛠️ 설치 방법 상세 (5단계 · 약 3분)</summary>
 
 ### 1단계. 패치 파일 내려받기
-* 오른쪽 **`Releases`** 에서 **`Genesis_DH_CarPlay_AA_R1.1.1.zip`** 을 클릭해 내려받습니다. *(또는 오른쪽 위 초록색 **`<> Code`** → **`Download ZIP`**)*
+* GitHub `nu4ddi4/genesis-dh-carplay-androidauto`에서 브랜치가 `main`으로 보이면 **`needs-car-test`** 로 바꾼 뒤, 초록색 **`<> Code`** → **`Download ZIP`** 을 클릭해 내려받습니다. *(이 fork에는 Releases가 없고 기본 브랜치 `main`은 업스트림 R1.1.1 원본이라, 브랜치를 바꾸지 않으면 구버전이 받아집니다. 같은 ZIP: [needs-car-test.zip](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/archive/refs/heads/needs-car-test.zip))*
 * 내려받은 압축 파일(`.zip`)을 **바탕화면**에 압축 풀기
 
 ### 2단계. 차량 내비 SD카드 PC에 꽂기
 * 차에서 잘 쓰던 순정 내비게이션 SD카드를 빼서 PC에 꽂습니다.
 
 ### 3단계. 자동 패치 실행
-1. 압축 푼 폴더 안의 **`sd_patch`** 폴더를 엽니다. *(Release ZIP은 바로 보입니다)*
+1. 압축 푼 폴더 안의 **`sd_patch`** 폴더를 엽니다. *(저장소 ZIP은 이 안에 `sd_patch\`가 있고, 업스트림 Release ZIP만 평탄 구조라 `Patch-SD.cmd`가 바로 보입니다)*
 2. **`Patch-SD.cmd`** 를 더블클릭합니다. *(파란 창 "Windows의 PC 보호"가 뜨면 `추가 정보` → `실행` 클릭)*
 3. 검은 창이 뜨면 키보드에서 **`1`** 을 누르고 **엔터(Enter)** 를 누릅니다.
 
@@ -177,9 +177,9 @@
 
 1. SD카드를 PC에 꽂고 **`Patch-SD.cmd`** 를 더블클릭합니다.
 2. 키보드에서 **`2`** (완전 순정 복원)를 누르고 **엔터**를 누릅니다.
-   * 릴리즈 ZIP에 함께 들어 있는 `recover\AppUpgrade`를 SD카드 루트에 배치하고, 패치 폴더(`AA_INSTALL`/`CP_INSTALL`/`IM_INSTALL`)와 패치 로그를 SD에서 정리합니다. (`DH_LOGS\`와 `AppUpgrade.stock.bak`은 보존되며, 차량 복원 시 순정 `AppUpgrade.stock.bak`(ELF)을 `AppUpgrade` 자리로 되돌려 놓고 `.stock.bak`을 정리합니다)
+   * 저장소 ZIP의 `sd_patch\` 옆에 함께 들어 있는 `recover\AppUpgrade`를 SD카드 루트에 배치하고, 패치 폴더(`AA_INSTALL`/`CP_INSTALL`/`IM_INSTALL`)와 패치 로그를 SD에서 정리합니다. (`DH_LOGS\`와 `AppUpgrade.stock.bak`은 보존되며, 차량 복원 시 순정 `AppUpgrade.stock.bak`(ELF)을 `AppUpgrade` 자리로 되돌려 놓고 `.stock.bak`을 정리합니다)
    * 화면에 **`차량 완전 순정 복원 SD 준비 완료`** 안내가 뜨면 다음 단계로 진행합니다.
-   * `sd_patch` 폴더만 단독으로 꺼낸 경우(`recover` 폴더 없음)에는 **SD카드만** 복원됩니다(순정 `AppUpgrade.stock.bak` → `AppUpgrade`). 이때는 완료 문구에 `SD카드만 순정 복원 완료 (차량 내부는 아직 패치 상태!)` 경고가 표시되며, 차량 내부까지 지우려면 [`recover` 릴리즈](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/recover)의 **`Patch-Recover-SD.cmd`** 를 사용하세요. (`AppUpgrade.stock.bak`이 없으면 복원하지 않고 오류로 중단합니다)
+   * `sd_patch` 폴더만 단독으로 꺼낸 경우(`recover` 폴더 없음)에는 **SD카드만** 복원됩니다(순정 `AppUpgrade.stock.bak` → `AppUpgrade`). 이때는 완료 문구에 `SD카드만 순정 복원 완료 (차량 내부는 아직 패치 상태!)` 경고가 표시되며, 차량 내부까지 지우려면 이 저장소 `needs-car-test`의 **[`recover\` 폴더](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/tree/needs-car-test/recover)**를 받아 그 안의 **`Patch-Recover-SD.cmd`** 를 실행하세요. (`AppUpgrade.stock.bak`이 없으면 복원하지 않고 오류로 중단합니다)
 3. SD카드를 안전하게 제거해 차량 내비 슬롯에 꽂고 시동을 켭니다.
 4. 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`** 를 **1회** 누릅니다.
    * 초록색 **`DH FACTORY STOCK RESTORED OK!`** 배너가 뜨면 차량 내부 패치와 SD 패치 파일·`AppUpgrade`까지 모두 제거된 것입니다. 재시동하면 **100% 공장 순정**으로 돌아갑니다. *(복원 직전 로그는 `DH_LOGS\`에 보존)*
@@ -189,8 +189,8 @@
 
 > [!TIP]
 > **⏪ 이전 버전으로 되돌리기 / 완전 순정 복원 (`recover`)**
-> * **이전 버전 롤백**: GitHub **[전체 릴리즈 목록](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases)**(예: [`R1.0.1`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.1) · [`R1.0.0`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.0))에서 원하는 버전의 ZIP을 받아 `Patch-SD.cmd` → **`1`** 실행 후, 차량에서 **`업데이트` 1회** 누르면 즉시 해당 버전으로 돌아갑니다.
-> * **완전 순정 복원 (`recover`)**: **[`recover` 릴리즈](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/recover)** (`Genesis_DH_Recover_Stock.zip`)의 **`Patch-Recover-SD.cmd`** 를 실행(또는 `AppUpgrade` 1개만 SD 최상위에 복사)한 뒤 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`를 1회** 누르면 차량 내부(`/rw_data`, `myip.sh`)와 SD카드 패치 파일이 모두 제거되어 **100% 공장 순정 상태**로 돌아갑니다. *(복원 전 기존 로그는 `DH_LOGS\`에 자동 보존)* 릴리즈 ZIP을 통째로 푼 경우에는 **`Patch-SD.cmd` → `2`** 만으로도 같은 완전 복원(내부 동봉 `recover\AppUpgrade` 배치)이 됩니다.
+> * **업스트림 원본(구버전)으로 롤백**: 업스트림 `PAPA-H`의 **[전체 릴리즈 목록](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases)**(예: [`R1.0.1`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.1) · [`R1.0.0`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.0))에서 원하는 버전의 ZIP(평탄 구조 — `Patch-SD.cmd`가 루트)을 받아 `Patch-SD.cmd` → **`1`** 실행 후, 차량에서 **`업데이트` 1회** 누르면 즉시 해당 버전으로 돌아갑니다. *(이 fork의 `needs-car-test` 수정·`recover` 보강은 들어 있지 않은 업스트림 원본입니다)*
+> * **완전 순정 복원 (`recover`)**: 이 저장소 `needs-car-test`의 **[`recover\` 폴더](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/tree/needs-car-test/recover)**(`Patch-Recover-SD.cmd`·`patch-recover-sd.ps1`·`AppUpgrade`)를 통째로 받아 **`Patch-Recover-SD.cmd`** 를 실행(또는 `recover\AppUpgrade` 1개만 SD 최상위에 복사)한 뒤 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`를 1회** 누르면 차량 내부(`/rw_data`, `myip.sh`)와 SD카드 패치 파일이 모두 제거되어 **100% 공장 순정 상태**로 돌아갑니다. *(복원 전 기존 로그는 `DH_LOGS\`에 자동 보존)* 저장소 ZIP을 통째로 푼 경우에는 **`Patch-SD.cmd` → `2`** 만으로도 같은 완전 복원(내부 동봉 `recover\AppUpgrade` 배치)이 됩니다. *(업스트림 `PAPA-H`의 `recover` 릴리즈 `Genesis_DH_Recover_Stock.zip`은 구버전이라 훅 손상 복원·`AppUpgrade.stock.bak` 되돌리기 같은 최신 복원 보강이 없으므로 쓰지 마세요)*
 
 </details>
 

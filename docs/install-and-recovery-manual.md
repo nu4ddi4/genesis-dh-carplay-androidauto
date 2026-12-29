@@ -23,7 +23,7 @@
 | `IM_INSTALL/VERSION` | `714579587bc990506367b0616007242f` | `imirror 2026-12-23 v1.5` |
 | `AA_INSTALL/aa-video.sh` | `8a8a76ecf594f94650d0dd96ff1fe039` | M3 시계 되감기 로그 |
 | `AA_INSTALL/aa-hud.py` = `CP_INSTALL/aa-hud.py` | `67c8294f9dc568624f487225026f1e4c` | M2/B4 |
-| `AA_INSTALL/start-aa.sh` | `74b30ba09134a2d03e0fbd9110d77f96` | B1 헤더·H1 동기화·`AA mix config` |
+| `AA_INSTALL/start-aa.sh` | `74b30ba09134a2d03e0fbd9110d77f96` | `video-mode` 헤더·H1 동기화·`AA mix config` |
 | `AA_INSTALL/run-aahu.sh` | `5ec8982cd8b176e9fad50a0f38a0651a` | 변경 없음 |
 | `AA_INSTALL/install.sh` | `30e44da51a16f043f53022c24f74e20d` | M1/M3/M4 · L7 스모크 TTL |
 | `AA_INSTALL/aahu.conf.example` | `757d32c0aa12d3e16249929d1ff1bd79` | 20~1000 |

@@ -560,7 +560,7 @@
           <ul>
             <li>내비 SD카드(예: <code>E:\</code>)와 <strong>MBR 파티션 형식(Offset 4MB · FAT32)</strong>을 자동 검사합니다.</li>
             <li>새 업데이트의 순정 <code>AppUpgrade</code>(ELF)는 <code>AppUpgrade.stock.bak</code>으로 자동 백업됩니다.</li>
-            <li><code>AppUpgrade</code>, <code>CP_INSTALL</code>(11개), <code>AA_INSTALL</code>(12개) 복사 후 전체 MD5 무결성 <strong>PASS</strong>를 확인합니다.</li>
+            <li><code>AppUpgrade</code>, <code>CP_INSTALL</code>(14개), <code>AA_INSTALL</code>(16개) 복사 후 전체 MD5 무결성 <strong>PASS</strong>를 확인합니다.</li>
             <li>※ 만약 <em>"Superfloppy (Offset=0)"</em> 또는 <em>"MbrType 오류"</em>가 뜨면, 메뉴 <strong><code>[4]</code></strong>(또는 <code>Compare-Fix-SD.cmd</code>)로 정상 MBR+FAT32(16KB) 재구성까지 한 번에 해결됩니다.</li>
           </ul>
         </div>
@@ -713,7 +713,7 @@
         <tbody>
           <tr><td><code>Patch-SD.cmd</code> / <code>patch-sd.ps1</code></td><td><code>sd_patch\</code></td><td>원클릭 SD카드 패치 · 순정 복원 · 파티션/MD5 검증 (메인 도구)</td></tr>
           <tr><td><code>Compare-Fix-SD.cmd</code> / <code>compare-fix-sd.ps1</code></td><td><code>sd_patch\</code></td><td>정상 SD카드와 비교 진단 · Superfloppy/MBR 자동 재파티셔닝 복구</td></tr>
-          <tr><td><code>payload\</code></td><td><code>sd_patch\</code></td><td>검증된 <code>AppUpgrade</code>, <code>CP_INSTALL</code>(11개), <code>AA_INSTALL</code>(12개) 원본</td></tr>
+          <tr><td><code>payload\</code></td><td><code>sd_patch\</code></td><td>검증된 <code>AppUpgrade</code>, <code>CP_INSTALL</code>(14개), <code>AA_INSTALL</code>(16개) 원본</td></tr>
           <tr><td><code>cp-appupgrade.log</code></td><td>SD카드 루트</td><td>차량 내 설치 성공 여부 확인 (<code>install.sh OK</code>)</td></tr>
           <tr><td><code>dh-hwinfo.log</code></td><td>SD카드 루트</td><td>최초 설치 시 자동 덤프되는 실차 커널·터치·사운드·GStreamer 목록</td></tr>
           <tr><td><code>diag-logs.txt</code></td><td>SD카드 루트</td><td>업데이트 실행 시 누적 저장되는 <code>aahu.log</code>, <code>dh-ui.log</code>, <code>dhcp.log</code>, <code>dmesg</code></td></tr>
