@@ -30,7 +30,9 @@ function Get-SnapshotReport([string]$Text) {
     $verLines = @()
     $skipAutoSync = 0
     foreach ($line in ($Text -split '\r?\n')) {
-        if ($line.StartsWith('--- ') -or $line.StartsWith('=== ') -or $line.StartsWith('==> ')) {
+        # A legacy tail header is a whole line ("==> file <=="); a log body line that merely starts
+        # with "==> " is NOT a section boundary and must stay in the current section.
+        if ($line.StartsWith('--- ') -or $line.StartsWith('=== ') -or ($line -match '^==> .+ <==\s*$')) {
             $src = switch -Regex ($line) {
                 '^--- /rw_data/aahu/aahu\.log (?:\(tail \d+\) )?---$' { 'aa' }
                 '^--- /rw_data/aahu/hud\.log (?:\(tail \d+\) )?---$' { 'hud' }
@@ -40,7 +42,7 @@ function Get-SnapshotReport([string]$Text) {
                 '^--- (?:/tmp/aa-voice-err\.tail|aa-voice-err \(previous rotation\)) ---$' { 'prior' }
                 '^--- AA mix config [(]latest[)] ---$' { 'config' }
                 '^--- version ---$' { 'ver' }
-                '^==> (?:/rw_data/aahu/video-mode|/tmp/aa-video-mode)\.log <==$' { 'vmd' }
+                '^==> (?:/rw_data/aahu/video-mode|/tmp/aa-video-mode)\.log <==\s*$' { 'vmd' }
                 default { '' }
             }
             continue

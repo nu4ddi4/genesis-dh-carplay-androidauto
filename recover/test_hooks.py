@@ -262,6 +262,77 @@ class RecoveryFallback(unittest.TestCase):
             self.assertFalse((sd / "AppUpgrade").exists())
             self.assertFalse((sd / "AppUpgrade.stock.bak").exists())
 
+    def test_l4_stale_appupgrade_residue_removed_from_sd(self):
+        """L4: AppUpgrade.previous / AppUpgrade.new-* left by a crashed PC copy are cleaned on recovery."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root, sd = prepare(Path(tmp))
+            (root / "home/meego/myip.sh").write_text("#!/bin/sh\necho OEM\n")
+            (sd / "AppUpgrade.previous").write_bytes(b"old")
+            (sd / "AppUpgrade.new-0123abcd").write_bytes(b"partial")
+            (sd / "AppUpgrade.new-other").write_bytes(b"partial2")
+            (sd / "AA_INSTALL").mkdir()
+            res = run_recovery(root, sd)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertFalse((sd / "AppUpgrade.previous").exists())
+            self.assertFalse((sd / "AppUpgrade.new-0123abcd").exists())
+            self.assertFalse((sd / "AppUpgrade.new-other").exists())
+            self.assertFalse((sd / "AA_INSTALL").exists())
+            self.assertFalse((sd / "AppUpgrade").exists())
+            log = (sd / "DH_LOGS/dh-recover.log").read_text()
+            self.assertIn("AppUpgrade.previous", log)
+            self.assertIn("AppUpgrade.new-0123abcd", log)
+            self.assertIn("Recovery COMPLETE", log)
+
+    def test_l5_sd_only_failure_marks_upgrade_fail_and_retry_completes(self):
+        """L5: internal cleanup done + only SD finishing failed -> honest upgrade_fail, clear log, retry OK."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root, sd = prepare(Path(tmp))
+            (root / "home/meego/myip.sh").write_text(
+                "#!/bin/sh\n"
+                "# >>> aahu (test)\n"
+                "/rw_data/aahu/start-aa.sh </dev/null >/dev/null 2>&1 &\n"
+                "# <<< aahu\n"
+                "echo OEM\n")
+            (root / "rw_data/aahu/created-myip").write_text("")
+            (root / "rw_data/aahu/start-aa.sh").write_text("#!/bin/sh\n")
+            (sd / "AA_INSTALL").mkdir()
+            (sd / "AA_INSTALL/install.sh").write_text("#!/bin/sh\n")
+            (sd / "cp-appupgrade.log").write_text("log\n")
+            (sd / "DH_LOGS").mkdir()
+            script = sd / "AppUpgrade"
+            script.write_text(rewrite_recovery(root))
+            script.chmod(0o755)
+            os.chmod(sd, 0o555)  # SD root not writable -> only the SD finishing steps fail
+            try:
+                res = subprocess.run(["sh", str(script)], capture_output=True, text=True, timeout=60)
+            finally:
+                os.chmod(sd, 0o755)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            # vehicle side is already stock (internal cleanup succeeded)
+            self.assertFalse((root / "rw_data/aahu").exists())
+            self.assertEqual((root / "home/meego/myip.sh").read_text(), "#!/bin/sh\necho OEM\n")
+            # honest marker: upgrade_fail (never upgrade_pass) for the unfinished SD step
+            self.assertTrue((root / "rw_data/home/meego/upgrade_fail").exists())
+            self.assertFalse((root / "rw_data/home/meego/upgrade_pass").exists())
+            # retry safety: the recovery script and SD contents are still there
+            self.assertTrue(script.exists())
+            self.assertTrue((sd / "AA_INSTALL").exists())
+            log = (sd / "DH_LOGS/dh-recover.log").read_text()
+            self.assertIn("internal cleanup complete", log)
+            self.assertIn("only SD card finishing failed: SD CLEANUP FAILED", log)
+            self.assertIn("reported upgrade_fail marker (upgrade_pass removed)", log)
+            self.assertIn("Recovery PARTIAL - SD CLEANUP FAILED (INTERNAL OK - SD RETRY)", log)
+            self.assertNotIn("Recovery COMPLETE", log)
+            # retrying the same recovery SD once the card is writable completes cleanly
+            res = subprocess.run(["sh", str(script)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue((root / "rw_data/home/meego/upgrade_pass").exists())
+            self.assertFalse((root / "rw_data/home/meego/upgrade_fail").exists())
+            self.assertFalse((sd / "AA_INSTALL").exists())
+            self.assertFalse((sd / "AppUpgrade").exists())
+            log = (sd / "DH_LOGS/dh-recover.log").read_text()
+            self.assertIn("Recovery COMPLETE", log)
+
 
 if __name__ == "__main__":
     unittest.main()

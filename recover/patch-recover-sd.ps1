@@ -37,6 +37,29 @@ function Restore-PendingAppUpgrade([string]$Destination) {
     }
 }
 
+function Remove-AppUpgradeResidue([string]$Destination) {
+    # L4: remove stale residue left next to AppUpgrade by an interrupted PC copy
+    # (AppUpgrade.previous, AppUpgrade.new-<guid>). Restore-PendingAppUpgrade has already
+    # rolled .previous back, so anything matched here is junk. Regular files only.
+    $root = Split-Path -Parent $Destination
+    $leaf = Split-Path -Leaf $Destination
+    $items = @(Get-ChildItem -LiteralPath $root -Force -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -eq ($leaf + '.previous') -or $_.Name -like ($leaf + '.new-*') })
+    foreach ($item in $items) {
+        try {
+            Remove-Item -LiteralPath $item.FullName -Force -ErrorAction Stop
+        } catch {
+            Write-Host "  [경고] AppUpgrade 잔여 파일을 제거하지 못했습니다: $($item.Name) ($($_.Exception.Message))" -ForegroundColor Yellow
+            continue
+        }
+        if (Test-Path -LiteralPath $item.FullName) {
+            Write-Host "  [경고] 제거 후에도 남아 있습니다: $($item.FullName)" -ForegroundColor Yellow
+            continue
+        }
+        Write-Host "  제거됨: $($item.Name)"
+    }
+}
+
 function Publish-AppUpgrade([string]$Source, [string]$Destination, [string]$ExpectedHash) {
     Restore-PendingAppUpgrade $Destination
     $previous = "$Destination.previous"
@@ -237,6 +260,7 @@ try {
     $dst = Join-Path $target 'AppUpgrade'
     try {
         Publish-AppUpgrade $src $dst $srcHash
+        Remove-AppUpgradeResidue $dst
         Write-Host "  복사됨: $dst ($srcHash)" -ForegroundColor Green
     } catch {
         Write-Host "  [실패] AppUpgrade 복사/검증 실패: $($_.Exception.Message)" -ForegroundColor Red

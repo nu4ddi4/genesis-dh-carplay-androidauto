@@ -169,6 +169,18 @@ class AutoCheck(unittest.TestCase):
         # only the AA video-mode section is parsed (dhcp/imirror headers reset the source)
         self.assertIn('[SEEN] B2 디코더 폴백  native 기동 1 / TTL 재시도 1 / stall 재시도 0 / 실패 0 / legacy 0 / TTL 차단 0', report)
 
+    def test_body_line_starting_with_arrow_is_not_a_section_header(self):
+        # Legacy tail headers are whole "==> file <==" lines only. A log body line that merely starts
+        # with "==> " must not reset the current section (the rest of aahu.log would be dropped).
+        aa = ('[1.001] TLS up: TLSv1.2 cipher\n'
+              '==> not a header\n'
+              '[6.023] video stats: mode=720p-B fps=25.0 frames=125 rx=125 drops=0 (session 3)\n'
+              '[aa-mix 123.002] navigation mix on sent\n')
+        report = self.analyze({'DH_LOGS_op-latest.log': self.snapshot(aa, HUD)})
+        self.assertEqual(report.count('[SEEN]'), 4)
+        self.assertIn('프레임 수신 구간 1 / 드롭 0', report)
+        self.assertIn('믹스 요청 1', report)
+
     def test_legacy_video_mode_tail_header_still_parsed(self):
         snap = ('--- video mode log (Xv candidates + tail 40) ---\n'
                 '==> /rw_data/aahu/video-mode.log <==\n'
@@ -327,6 +339,36 @@ class SafetyHardening(unittest.TestCase):
         cp, aa, log = run(True, True)
         self.assertEqual((cp, aa), (True, True))
 
+    def test_l2_restore_sd_ro_logs_sync_failure_without_aborting(self):
+        payload = (ROOT / 'sd_patch/payload/AppUpgrade').read_bytes()
+        self.assertEqual(payload, (ROOT / 'carplay/car/AppUpgrade').read_bytes())
+        src = payload.decode()
+        fn = src[src.index('restore_sd_ro() {'):src.index("trap 'restore_sd_ro'")]
+        self.assertNotIn('\n  sync\n', fn)  # the bare 'sync' whose result was ignored is gone
+        for sync_rc, was_ro in ((1, 0), (0, 0), (1, 1)):
+            with self.subTest(sync_rc=sync_rc, was_ro=was_ro), tempfile.TemporaryDirectory() as tmp:
+                logp = Path(tmp) / 'cp-appupgrade.log'
+                code = ('LOGSD=""\nRESTORE_RO_DONE=0\nWAS_RO=%d\nSDROOT=/nonexistent-sd-card\n'
+                        'sync() { return %d; }\n'
+                        'mount() { return 1; }\n'
+                        'awk() { echo 1; }\n' % (was_ro, sync_rc)
+                        + fn.replace('/rw_data/cp-appupgrade.log', str(logp))
+                        + 'restore_sd_ro; echo "rc=$?"\nrestore_sd_ro; echo "rc2=$?"\n')
+                r = subprocess.run(['dash', '-c', code], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                # a failed sync is only a warning: the install result and exit path stay non-fatal
+                self.assertEqual(r.stdout.strip().splitlines(), ['rc=0', 'rc2=0'])
+                text = logp.read_text() if logp.exists() else ''
+                if sync_rc != 0:
+                    self.assertEqual(text.count('WARN: sync failed (rc=1)'), 1)  # logged once per exit
+                    self.assertIn('before restoring /nonexistent-sd-card mount state', text)
+                else:
+                    self.assertNotIn('sync failed', text)
+                if was_ro == 1:
+                    self.assertEqual(text.count('remained rw after remount,ro'), 1)
+                else:
+                    self.assertNotIn('remained rw', text)
+
     def test_oplog_video_mode_header_matches_check_logs(self):
         script = (ROOT / 'sd_patch/payload/AA_INSTALL/start-aa.sh').read_text()
         start = script.index('        echo "--- video mode log (Xv candidates')
@@ -370,6 +412,40 @@ class Vehicle(unittest.TestCase):
                              ('carplay/car/install.sh', 'sd_patch/payload/CP_INSTALL/install.sh'),
                              ('carplay/car/AppUpgrade', 'sd_patch/payload/AppUpgrade')):
             self.assertEqual((ROOT / src).read_bytes(), (ROOT / payload).read_bytes(), src)
+
+
+class CleanupRegressions(unittest.TestCase):
+    """L4 / L6 / M7 static checks (run on Linux and Windows without PowerShell or dash)."""
+
+    def test_l4_patch_sd_cleans_stale_appupgrade_residue(self):
+        ps = (ROOT / 'sd_patch/patch-sd.ps1').read_text(encoding='utf-8-sig')
+        self.assertIn('function Remove-AppUpgradeResidue([string]$Destination)', ps)
+        self.assertGreaterEqual(ps.count('Remove-AppUpgradeResidue $appDst'), 2)  # apply + restore
+        self.assertIn("($leaf + '.previous')", ps)
+        self.assertIn("($leaf + '.new-*')", ps)
+        rec = (ROOT / 'recover/patch-recover-sd.ps1').read_text(encoding='utf-8-sig')
+        self.assertIn('Remove-AppUpgradeResidue $dst', rec)
+        # the on-vehicle recovery SD cleanup removes the same residue
+        sh = (ROOT / 'recover/AppUpgrade').read_text()
+        self.assertIn('AppUpgrade.previous', sh)
+        self.assertIn('"$SDROOT"/AppUpgrade.new-*', sh)
+
+    def test_l6_readme_latest_version_matches_payload_versions(self):
+        readme = (ROOT / 'README.md').read_text()
+        latest = [l for l in readme.splitlines() if '최신 버전' in l]
+        self.assertEqual(len(latest), 1)
+        for rel in ('AA_INSTALL', 'CP_INSTALL', 'IM_INSTALL'):
+            ver = (ROOT / 'sd_patch/payload' / rel / 'VERSION').read_text().strip()
+            self.assertIn(ver, latest[0])
+
+    def test_m7_dist_deprecation_notes_stay_outside_bundles(self):
+        for dist in ('androidauto/car/dist', 'carplay/car/dist'):
+            note = (ROOT / dist / 'DEPRECATED.txt').read_text()
+            self.assertIn('DEPRECATED', note)
+            self.assertIn('sd_patch/payload/', note)
+            self.assertIn('sole authoritative bundle', note)
+            for bundle in ('AA_INSTALL', 'CP_INSTALL'):
+                self.assertFalse((ROOT / dist / bundle / 'DEPRECATED.txt').exists())
 
 
 if __name__ == '__main__':

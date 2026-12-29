@@ -114,6 +114,34 @@ class B2NativeTTL(unittest.TestCase):
             # source and payload identical
             self.assertEqual((CAR / 'aa-video.sh').read_bytes(), (AA_PAYLOAD / 'aa-video.sh').read_bytes())
 
+    def test_l7_install_smoke_flag_is_timestamped_for_ttl_reader(self):
+        """install.sh's smoke-test failure flag must use the same "<epoch> <reason>" format that
+        aa-video.sh nativedec_failed_active() reads (any other first token is discarded as expired)."""
+        install = (AA_PAYLOAD / 'install.sh').read_text()
+        self.assertEqual(install.encode(), (CAR / 'install.sh').read_bytes())
+        # the old bare smoke_rc=<rc> writer (no epoch -> reader drops the flag) is gone
+        self.assertNotIn("printf 'smoke_rc=%s\\n' \"$DRC\" > /tmp/aa-nativedec-failed", install)
+        block = extract(install, 'if [ -z "$R" ]; then', 'say "파일 복사:')
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            inst = t / 'rw_data/aahu'
+            inst.mkdir(parents=True)
+            dec = inst / 'dh-h264dec'
+            dec.write_text('#!/bin/sh\nexit 126\n')
+            dec.chmod(0o755)
+            code = ('R=""\nDST="%s"\nsay() { echo "$@"; }\n'
+                    'date() { if [ "$1" = "+%%s" ]; then echo 1000000; fi; }\n' % inst)
+            code += block.replace('/tmp/', str(t) + '/')
+            p = subprocess.run(['dash', '-c', code], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            flag = t / 'aa-nativedec-failed'
+            self.assertEqual(flag.read_text(), '1000000 smoke_rc=126\n')
+            self.assertFalse((t / 'aa-nativedec-failed.tmp').exists())
+            # the aa-video.sh TTL reader accepts the flag written by install.sh as ACTIVE
+            (t / 'now').write_text('1000000\n')
+            r = self.run_snippet(tmp, 'nativedec_failed_active && echo ACTIVE || echo INACTIVE')
+            self.assertEqual(r.stdout.strip(), 'ACTIVE')
+
     def test_aahu_stall_retry_once_and_timestamped_flag(self):
         c = (SRC / 'aahu.c').read_text()
         self.assertIn('if (nf >= 2) {', c)

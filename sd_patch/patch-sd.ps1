@@ -42,6 +42,25 @@ function Restore-PendingAppUpgrade([string]$Destination) {
     }
 }
 
+function Remove-AppUpgradeResidue([string]$Destination) {
+    # L4: remove stale residue left next to AppUpgrade by an interrupted PC copy
+    # (AppUpgrade.previous, AppUpgrade.new-<guid>). Restore-PendingAppUpgrade has already
+    # rolled .previous back, so anything matched here is junk. Regular files only.
+    $root = Split-Path -Parent $Destination
+    $leaf = Split-Path -Leaf $Destination
+    $items = @(Get-ChildItem -LiteralPath $root -Force -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -eq ($leaf + '.previous') -or $_.Name -like ($leaf + '.new-*') })
+    foreach ($item in $items) {
+        try {
+            Remove-Item -LiteralPath $item.FullName -Force -ErrorAction Stop
+        } catch {
+            throw "AppUpgrade 잔여 파일을 제거하지 못했습니다: $($item.Name) ($($_.Exception.Message))"
+        }
+        if (Test-Path -LiteralPath $item.FullName) { throw "제거 후에도 남아 있습니다: $($item.FullName)" }
+        Write-Ok "제거 완료: $($item.Name)"
+    }
+}
+
 function Publish-AppUpgrade([string]$Source, [string]$Destination, [string]$ExpectedHash) {
     Restore-PendingAppUpgrade $Destination
     $previous = "$Destination.previous"
@@ -504,6 +523,7 @@ function Invoke-Apply([string]$Root) {
     $appDst = Join-Path $Root 'AppUpgrade'
     $bakDst = Join-Path $Root 'AppUpgrade.stock.bak'
     Restore-PendingAppUpgrade $appDst
+    Remove-AppUpgradeResidue $appDst
 
     Write-Host "`n[1/3] 순정 AppUpgrade 백업 처리..."
     if (Test-Path -LiteralPath $appDst -PathType Leaf) {
@@ -559,6 +579,7 @@ function Invoke-Restore([string]$Root) {
     $appDst = Join-Path $Root 'AppUpgrade'
     $bakDst = Join-Path $Root 'AppUpgrade.stock.bak'
     Restore-PendingAppUpgrade $appDst
+    Remove-AppUpgradeResidue $appDst
     $recoverSrc = Find-RecoverAppUpgrade
 
     Write-Host "`n[순정 복원] 대상: $Root" -ForegroundColor Cyan

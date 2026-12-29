@@ -143,7 +143,7 @@
 3. SD카드를 안전하게 제거해 차량 내비 슬롯에 꽂고 시동을 켭니다.
 4. 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`** 를 **1회** 누릅니다.
    * 초록색 **`DH FACTORY STOCK RESTORED OK!`** 배너가 뜨면 차량 내부 패치와 SD 패치 파일·`AppUpgrade`까지 모두 제거된 것입니다. 재시동하면 **100% 공장 순정**으로 돌아갑니다. *(복원 직전 로그는 `DH_LOGS\`에 보존)*
-   * 차량 내부 정리가 실패하면 **`STOCK RESTORE PARTIAL - INTERNAL CLEANUP FAILED`**가 표시되고 복원용 SD의 파일을 보존합니다. 복원용 SD로 업데이트를 다시 실행하세요. **`SD CLEANUP FAILED`**가 표시되면 SD의 쓰기 상태를 확인한 뒤 다시 실행하세요.
+   * 차량 내부 정리가 실패하면 **`STOCK RESTORE PARTIAL - INTERNAL CLEANUP FAILED`**가 표시되고 복원용 SD의 파일을 보존합니다. 복원용 SD로 업데이트를 다시 실행하세요. **`SD CLEANUP FAILED`**·**`STATUS WRITE FAILED`**·**`SD REMOUNT FAILED`**가 표시되면 차량 내부 정리는 이미 끝난 상태(순정)이고 SD카드 마무리만 실패한 것이므로, SD 쓰기 상태를 확인한 뒤 같은 카드로 업데이트를 한 번 더 실행하면 됩니다.
 
 > 💡 더 자세한 그림 설명서는 `sd_patch` 폴더 안의 **`설치설명서.html`** 을 더블클릭해 보세요.
 

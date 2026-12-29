@@ -346,6 +346,9 @@ cleanup_internal() {
         /tmp/im-* /tmp/im.fifo /tmp/imirror* /tmp/dh-* 2>/dev/null || true
 }
 cleanup_internal
+if [ "$INTERNAL_CLEAN_FAIL" = 0 ]; then
+  log "internal cleanup complete: patch files and myip.sh hooks removed (vehicle is stock)"
+fi
 
 # 6. Clean patch artifacts from SD card (NEVER touch stock maps, Bin, Data, .ver, DH_LOGS, DH_STOCK!)
 #    Track success: if the SD could not be written/cleaned, do NOT show a false green OK banner.
@@ -367,8 +370,13 @@ if [ "$INTERNAL_CLEAN_FAIL" = 1 ]; then
   log "kept the recovery SD contents so internal cleanup can be retried"
 elif [ -d "$SDROOT" ] && [ -w "$SDROOT" ]; then
   # AppUpgrade.stock.bak is handled later (M6: restored to AppUpgrade once everything else succeeded).
-  for pf in AA_INSTALL CP_INSTALL IM_INSTALL .dh-sd-write.lock cp-appupgrade.log dh-hwinfo.log diag-logs.txt diag-logs.txt.old; do
+  for pf in AA_INSTALL CP_INSTALL IM_INSTALL .dh-sd-write.lock cp-appupgrade.log dh-hwinfo.log diag-logs.txt diag-logs.txt.old AppUpgrade.previous; do
     sd_artifact "$pf"
+  done
+  # L4: stale PC-copy residue beside AppUpgrade (AppUpgrade.new-<guid>) is junk too.
+  for _res in "$SDROOT"/AppUpgrade.new-*; do
+    [ -e "$_res" ] || [ -L "$_res" ] || continue
+    sd_artifact "${_res##*/}"
   done
 else
   SD_CLEAN_FAIL=1
@@ -522,7 +530,20 @@ cleanup_recovery() {
 }
 
 fail_recovery() {
-  report_upgrade_result upgrade_fail upgrade_pass || log "ERROR: could not report the failed upgrade"
+  _title=$1
+  # L5: once internal cleanup has succeeded the vehicle is already stock; only SD card finishing
+  # (cleanup / backup / status / remount) failed. Say so in the log and keep the marker honest:
+  # upgrade_fail stays (never upgrade_pass, so the stock UI cannot report a false success), and the
+  # recovery entry stays on the SD so the next Update can finish the job.
+  if [ "$INTERNAL_CLEAN_FAIL" = 0 ]; then
+    _title="$1 (INTERNAL OK - SD RETRY)"
+    log "NOTE: internal cleanup already succeeded (vehicle is stock); only SD card finishing failed: $1"
+  fi
+  if report_upgrade_result upgrade_fail upgrade_pass; then
+    log "reported upgrade_fail marker (upgrade_pass removed)"
+  else
+    log "ERROR: could not report the failed upgrade"
+  fi
   restore_recovery_entry || log "ERROR: could not put AppUpgrade back on the SD; prepare the recovery SD again"
   # Record PARTIAL on the SD log whenever the card can be written. This also covers the card that was
   # already mounted rw at start (WAS_RO empty) and one remounted ro just before this failure.
@@ -534,7 +555,7 @@ fail_recovery() {
       LOGSD="$SDROOT/DH_LOGS/dh-recover.log"
     fi
   fi
-  log "=== Factory Stock Recovery PARTIAL - $1 ==="
+  log "=== Factory Stock Recovery PARTIAL - $_title ==="
   restore_sd_ro || log "ERROR: could not restore the SD mount state"
   show_banner 0 "STOCK RESTORE PARTIAL - $1" "$2"
   exit 1
@@ -548,7 +569,7 @@ if [ "$INTERNAL_CLEAN_FAIL" = 1 ]; then
 fi
 if [ "$SD_CLEAN_FAIL" = 1 ]; then
   log "SD cleanup failed: $SD_CLEAN_WHY"
-  fail_recovery "SD CLEANUP FAILED" "Check the SD card and retry Update."
+  fail_recovery "SD CLEANUP FAILED" "Vehicle is stock; fix SD and retry Update."
 fi
 
 # Keep a local copy until cleanup, mount restoration and result reporting all succeed.
@@ -556,11 +577,11 @@ if ! RECOVERY_COPY=$(dh_mktemp /tmp .dh-recovery-entry) ||
    ! cp -p "$SDROOT/AppUpgrade" "$RECOVERY_COPY"; then
   [ -z "$RECOVERY_COPY" ] || rm -f "$RECOVERY_COPY" 2>/dev/null
   RECOVERY_COPY=""
-  fail_recovery "RECOVERY BACKUP FAILED" "Keep the recovery SD and retry Update."
+  fail_recovery "RECOVERY BACKUP FAILED" "Vehicle is stock; keep SD and retry Update."
 fi
 sd_artifact AppUpgrade
 if [ "$SD_CLEAN_FAIL" = 1 ]; then
-  fail_recovery "SD CLEANUP FAILED" "Check the SD card and retry Update."
+  fail_recovery "SD CLEANUP FAILED" "Vehicle is stock; fix SD and retry Update."
 fi
 # M6: put the stock AppUpgrade back from AppUpgrade.stock.bak instead of deleting both copies.
 # This script runs from its /tmp copy (the SD AppUpgrade was just removed), so writing the SD file is safe.
@@ -593,15 +614,15 @@ if [ -e "$STOCK_BAK" ]; then
   fi
 fi
 if [ "$SD_CLEAN_FAIL" = 1 ]; then
-  fail_recovery "SD CLEANUP FAILED" "Check the SD card and retry Update."
+  fail_recovery "SD CLEANUP FAILED" "Vehicle is stock; fix SD and retry Update."
 fi
 if ! report_upgrade_result upgrade_pass upgrade_fail; then
-  fail_recovery "STATUS WRITE FAILED" "Check recovery logs before retrying."
+  fail_recovery "STATUS WRITE FAILED" "Vehicle is stock; check logs and retry Update."
 fi
 # Mirror COMPLETE to DH_LOGS/dh-recover.log while the SD is still writable, then remount read-only.
 log "=== Factory Stock Recovery COMPLETE - rebooting returns to stock ==="
 if ! restore_sd_ro; then
-  fail_recovery "SD REMOUNT FAILED" "Check the SD mount before retrying."
+  fail_recovery "SD REMOUNT FAILED" "Vehicle is stock; check SD mount and retry Update."
 fi
 rm -f /rw_data/dh-recover.log /rw_data/dh-recover.log.old 2>/dev/null || true
 show_banner 1 "DH FACTORY STOCK RESTORED OK!" "All AA/CarPlay patch files removed. Please reboot."

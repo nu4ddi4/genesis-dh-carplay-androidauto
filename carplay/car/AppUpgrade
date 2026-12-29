@@ -169,7 +169,13 @@ restore_sd_ro() {
   [ "$RESTORE_RO_DONE" = 1 ] && return 0
   RESTORE_RO_DONE=1
   LOGSD=""
-  sync
+  # L2: never ignore a failed sync. Keep the install result unchanged (a transient warning must not fail
+  # a working install), but leave the failure in cp-appupgrade.log like the remount,ro warning below.
+  _sync_rc=0
+  sync || _sync_rc=$?
+  if [ "$_sync_rc" != 0 ]; then
+    echo "$(date 2>/dev/null) WARN: sync failed (rc=$_sync_rc) before restoring $SDROOT mount state" >> /rw_data/cp-appupgrade.log 2>/dev/null || true
+  fi
   if [ "$WAS_RO" = 1 ]; then
     mount -o remount,ro "$SDROOT" 2>/dev/null || true
     STILL_RW=$(awk -v m="$SDROOT" '$2==m && $4 ~ /^rw(,|$)/{print 1; exit}' /proc/mounts 2>/dev/null)
@@ -177,6 +183,7 @@ restore_sd_ro() {
       echo "$(date 2>/dev/null) WARN: $SDROOT remained rw after remount,ro" >> /rw_data/cp-appupgrade.log 2>/dev/null || true
     fi
   fi
+  return 0
 }
 trap 'restore_sd_ro' EXIT INT TERM
 [ -w "$SDROOT" ] || mount -o remount,rw "$SDROOT" 2>/dev/null

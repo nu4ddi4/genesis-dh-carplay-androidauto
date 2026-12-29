@@ -65,7 +65,12 @@ if [ -z "$R" ]; then
     0) say "dh-h264dec 실행 점검 통과" ;;
     126|127|132)
       say "경고: dh-h264dec 점검 rc=$DRC -> gst-launch 폴백으로 자동 전환"
-      printf 'smoke_rc=%s\n' "$DRC" > /tmp/aa-nativedec-failed 2>/dev/null || true
+      # L7: write the same "<epoch> <reason>" format as arm_nativedec_failed() in aa-video.sh, so the
+      # 90-second TTL blacklist parser accepts this smoke-test failure flag instead of discarding it.
+      _smoke_ts=$(date +%s 2>/dev/null || echo 0)
+      if printf '%s smoke_rc=%s\n' "$_smoke_ts" "$DRC" > /tmp/aa-nativedec-failed.tmp 2>/dev/null; then
+        mv -f /tmp/aa-nativedec-failed.tmp /tmp/aa-nativedec-failed 2>/dev/null || true
+      fi
       ;;
   esac
 fi

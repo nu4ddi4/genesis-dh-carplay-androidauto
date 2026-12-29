@@ -1,0 +1,15 @@
+DEPRECATED - LEGACY CI REFERENCE ONLY (do not distribute)
+
+The carplay/car/dist/CP_INSTALL bundle (and the AppUpgrade copy beside it) is an old build
+(2026-12-22, oem-v6.2) kept only so the legacy CI checksum reference (md5sum -c) stays intact.
+It is NOT the release bundle and is missing newer files (for example aa-hud.py, aa-mix.py and
+libdh-mixwin.so).
+
+The sole authoritative bundle is sd_patch/payload/:
+  sd_patch/payload/AppUpgrade        (SD bootstrap)
+  sd_patch/payload/AA_INSTALL/       (Android Auto)
+  sd_patch/payload/CP_INSTALL/       (CarPlay)
+  sd_patch/payload/IM_INSTALL/       (iPhone Mirror, optional)
+
+Copy from sd_patch/payload/ to the SD card (or run Patch-SD.cmd). Never copy, repack, or ship
+anything from dist/.
