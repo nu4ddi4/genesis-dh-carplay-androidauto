@@ -103,6 +103,7 @@ nativedec_failed_active() {
   _now=$(date +%s 2>/dev/null || echo 0)
   case "$_ts" in ''|*[!0-9]*) return 1 ;; esac
   case "$_now" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$_now" -gt 0 ] && [ "$_now" -ge "$_ts" ] || return 1
   [ $((_now - _ts)) -lt "$NATIVEDEC_TTL_S" ]
 }
 arm_nativedec_failed() {

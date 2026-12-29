@@ -747,7 +747,7 @@ static int voice_stop_mask = 0;               /* channels awaiting drain + tail 
 static unsigned voice_start_gen[8];
 static unsigned voice_stop_gen[8];
 static int voice_tail_chunks = 0;             /* 20ms silence chunks remaining before mix OFF */
-static int mix_tail_ms = 200;                 /* B5: AAHU_MIX_TAIL_MS (default 200ms, clamp 0..1000) */
+static int mix_tail_ms = 200;                 /* B5: AAHU_MIX_TAIL_MS (default 200ms, clamp 20..1000) */
 static int voice_fd = -1;
 static pid_t voice_pid = -1;
 static int voice_started_thread = 0;
@@ -915,7 +915,11 @@ static int oem_route_active(void)
     FILE *f = fopen("/tmp/oem-route-active", "r");
     if (!f) return 0;
     char b[8] = { 0 };
-    int ok = (fgets(b, sizeof b, f) != NULL);
+    struct stat st;
+    time_t now = time(NULL);
+    int ok = now != (time_t)-1 && fstat(fileno(f), &st) == 0 &&
+             st.st_mtime <= now && now - st.st_mtime <= 30 &&
+             fgets(b, sizeof b, f) != NULL;
     fclose(f);
     return ok && b[0] == '1';
 }
@@ -1356,6 +1360,7 @@ static void voice_on_stop(int ch)
     voice_stop_gen[ch] = gen;
     /* B5: AAHU_MIX_TAIL_MS (default 200ms) tail AFTER pipe drains (<80ms) + 320ms ALSA buf */
     voice_tail_chunks = (mix_tail_ms + 19) / 20;
+    if (voice_tail_chunks < 1) voice_tail_chunks = 1;
     pthread_mutex_unlock(&voice_lock);
 }
 
@@ -1426,7 +1431,8 @@ static unsigned long v_wr_sum_ms, v_wr_max_ms, v_wr_cnt;
 static unsigned long v_drops, v_drops_sess;  /* since the last stats line / since the phone connected */
 #define V_PULSE_FIRST_MS    4500ULL          /* wait for phone's natural IDR before VideoFocus pulse (avoids ch3 stop/start flicker!) */
 #define V_PULSE_REPEAT_MS   6000ULL          /* repeat pulse only if still stuck without IDR */
-#define V_PULSE_COOLDOWN_MS 5000ULL          /* never pulse closer than 5s, whoever asks */
+#define V_PULSE_COOLDOWN_MS 5000ULL          /* normal and repeated failures */
+#define V_PULSE_MIN_MS      2000ULL          /* even the first urgent pulse must wait this long */
 static int v_wait_next_idr = 0;
 static uint64_t v_wait_idr_ms = 0;
 static uint64_t v_last_idr_pulse_ms = 0;
@@ -1598,13 +1604,13 @@ static void vwr_await_idr_locked(void)
     v_need_sps_replay = 1;
 }
 
-/* The one gate for every IDR request (vwr_lock held): 1 = pulse VideoFocus now. Overflow, sink failure and
- * vwr_thread's own retry all come through here, so no two pulses are ever closer than V_PULSE_COOLDOWN_MS. */
+/* Normal gate for overflow and delayed IDR requests (vwr_lock held). */
 static int vwr_idr_request_due_locked(uint64_t now)
 {
     if (v_wait_idr_ms == 0) v_wait_idr_ms = now;
     if (!v_idr_urgent && now - v_wait_idr_ms < (v_idr_pulsed_once ? V_PULSE_REPEAT_MS : V_PULSE_FIRST_MS)) return 0;
-    if (v_last_idr_pulse_ms != 0 && now - v_last_idr_pulse_ms < V_PULSE_COOLDOWN_MS) return 0;
+    if (v_last_idr_pulse_ms && (now < v_last_idr_pulse_ms ||
+        now - v_last_idr_pulse_ms < V_PULSE_COOLDOWN_MS)) return 0;
     v_idr_urgent = 0;
     v_idr_pulsed_once = 1;
     v_wait_idr_ms = now;
@@ -1612,12 +1618,12 @@ static int vwr_idr_request_due_locked(uint64_t now)
     return 1;
 }
 
-/* B1: a decoder loss sets v_idr_urgent. The first urgent request bypasses V_PULSE_COOLDOWN_MS so the VideoFocus
- * pulse (and a fresh IDR) starts at once; consecutive urgent failures (fail_streak >= 2) fall back to the normal
- * cooldown so a crash loop cannot storm VideoFocus pulses. vwr_lock held. */
+/* B1: first urgent request may shorten the cooldown to 2s. vwr_lock held. */
 static int vwr_idr_urgent_now_locked(uint64_t now, int fail_streak)
 {
     if (!v_idr_urgent) return 0;
+    if (v_last_idr_pulse_ms && (now < v_last_idr_pulse_ms ||
+        now - v_last_idr_pulse_ms < V_PULSE_MIN_MS)) return 0;
     if (fail_streak <= 1) {
         v_idr_urgent = 0;
         v_idr_pulsed_once = 1;
@@ -1829,10 +1835,8 @@ static void vwr_handle_sink_failure(int *vfd_p, pid_t *vpid_p, int *broken_strea
         if (strcmp(backend, "vaapi") == 0 && access("/tmp/aa-hwdec-failed", F_OK) != 0 &&
             (werr == -2 || *broken_streak_p >= 2)) {
             arm_hwdec_sw_only(werr == -2 ? "stall_3s" : "sink_broken");
-            *broken_streak_p = 0;
         } else if (strcmp(backend, "mixvideo") == 0 && access("/tmp/aa-mixvideo-failed", F_OK) != 0) {
             arm_mixvideo_fallback(werr == -2 ? "stall_3s" : "sink_exit");
-            *broken_streak_p = 0;
         } else if (strcmp(backend, "native") == 0 && access("/tmp/aa-nativedec-failed", F_OK) != 0) {
             if (werr != -2 && sink_rc == 31) {
                 pthread_mutex_lock(&vwr_lock);
@@ -1842,7 +1846,6 @@ static void vwr_handle_sink_failure(int *vfd_p, pid_t *vpid_p, int *broken_strea
                 lg("native transient stream restart (rc=31, %d/6) -> keeping dh-h264dec active", nr31);
                 if (nr31 >= 6) {
                     arm_nativedec_gst_only("native_rc31_loop");
-                    *broken_streak_p = 0;
                 }
             } else {
                 pthread_mutex_lock(&vwr_lock);
@@ -1852,7 +1855,6 @@ static void vwr_handle_sink_failure(int *vfd_p, pid_t *vpid_p, int *broken_strea
                 /* B2: a single stall (werr == -2) retries dh-h264dec once; only the 2nd falls back to gst-only. */
                 if (nf >= 2) {
                     arm_nativedec_gst_only(werr == -2 ? "stall_3s_twice" : "native_broken");
-                    *broken_streak_p = 0;
                 } else {
                     lg("native decoder %s (werr=%d, retry %d/2) -> retrying dh-h264dec once",
                        werr == -2 ? "stall_3s" : "broken", werr, nf);
@@ -1943,6 +1945,14 @@ static void *vwr_thread(void *arg)
             int cancel_spawn = (vwr_hidden || vwr_reset_req || it.gen != vwr_gen);
             pthread_mutex_unlock(&vwr_lock);
             if (cancel_spawn) { vwr_item_done(&it); continue; }
+            /* aa-video.sh may delete an expired TTL marker during spawn. Clear
+             * the prior retry budget before that, never between two native stalls. */
+            if (access("/tmp/aa-nativedec-failed", F_OK) == 0) {
+                pthread_mutex_lock(&vwr_lock);
+                native_fail_cnt = 0;
+                native_rc31_cnt = 0;
+                pthread_mutex_unlock(&vwr_lock);
+            }
             unlink("/tmp/aa-active-dec");
             int fd = -1;
             int pid = spawn_sink_pg(video_cmd, &fd);
@@ -1983,9 +1993,9 @@ static void *vwr_thread(void *arg)
             vwr_handle_sink_failure(&vfd, &vpid, &broken_streak, &native_ok_frames, active_gen, werr, we,
                                     werr == -2 ? "stalled >3s" : "broken");
         } else {
-            broken_streak = 0;
             if (it.is_frame) {
                 native_ok_frames++;
+                if (native_ok_frames == 10) broken_streak = 0;
                 if (native_ok_frames == 150) {
                     pthread_mutex_lock(&vwr_lock);
                     native_fail_cnt = 0;
@@ -3114,15 +3124,22 @@ int main(int argc, char **argv)
     if (touch_dev) { pthread_create(&th, NULL, touch_thread, NULL); pthread_detach(th); }
     if (touch_fifo) { pthread_create(&th, NULL, fifo_thread, NULL); pthread_detach(th); }
     pthread_create(&th, NULL, ping_thread, NULL); pthread_detach(th);
+    /* With HUD disabled the helper may never start to clear the previous route. */
+    const char *hud_tx = getenv("AAHU_HUD_TX");
+    if (!hud_cmd || (hud_tx && strcmp(hud_tx, "1") != 0)) unlink("/tmp/oem-route-active");
     voice_load_vol();
     { const char *e = getenv("AAHU_MIX_TAIL_MS");
       if (e && *e) {
-          int v = atoi(e);
-          if (v < 0) v = 0;
-          if (v > 1000) v = 1000;
-          mix_tail_ms = v;
+          char *end;
+          errno = 0;
+          long v = strtol(e, &end, 10);
+          if (!errno && end != e && *end == '\0') {
+              if (v < 20) v = 20;
+              if (v > 1000) v = 1000;
+              mix_tail_ms = (int)v;
+          }
       }
-      lg("speaker mix tail = %dms (AAHU_MIX_TAIL_MS, default 200, clamp 0..1000)", mix_tail_ms); }
+      lg("speaker mix tail = %dms (AAHU_MIX_TAIL_MS, default 200, clamp 20..1000)", mix_tail_ms); }
     if (video_cmd && !vwr_started_thread) {
         if (pthread_create(&th, NULL, vwr_thread, NULL) == 0) {
             vwr_started_thread = 1;

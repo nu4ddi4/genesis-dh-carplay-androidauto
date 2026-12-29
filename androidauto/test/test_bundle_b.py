@@ -1,5 +1,6 @@
 """Targeted checks for Bundle B (B1/B2/B4/B5) code paths that can run on Linux without i386 toolchain."""
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -93,6 +94,11 @@ class B2NativeTTL(unittest.TestCase):
             flag.write_text('999910 native_rc=21\n')
             p = self.run_snippet(tmp, 'nativedec_failed_active && echo ACTIVE || echo INACTIVE; [ -f ' + str(flag) + ' ] && echo LEFT || echo REMOVED')
             self.assertEqual(p.stdout.strip().splitlines(), ['INACTIVE', 'REMOVED'])
+            # Future timestamps must not pin the fallback after a clock correction.
+            flag.write_text('1000001 stall_3s_twice\n')
+            p = self.run_snippet(tmp, 'nativedec_failed_active && echo ACTIVE || echo INACTIVE')
+            self.assertEqual(p.stdout.strip(), 'INACTIVE')
+            self.assertFalse(flag.exists())
             # legacy flag without epoch -> treated as expired (retry, never permanent)
             flag.write_text('native_rc=21\n')
             p = self.run_snippet(tmp, 'nativedec_failed_active && echo ACTIVE || echo INACTIVE')
@@ -120,7 +126,7 @@ class B4OemRouteFlag(unittest.TestCase):
         src = (CAR / 'aa-hud.py').read_text()
         body = extract(src, '    def _set_oem_route_flag(self, active):', '\n    def can_tx_allowed(self):')
         body = textwrap.dedent(body)
-        ns = {'OEM_ROUTE_FLAG_PATH': str(flag_path), 'os': os, 'sys': __import__('sys'), 'log': lambda m: ns['logs'].append(m),
+        ns = {'time': time, 'OEM_ROUTE_FLAG_PATH': str(flag_path), 'os': os, 'sys': __import__('sys'), 'log': lambda m: ns['logs'].append(m),
               'logs': []}
         exec(compile(body, 'aa-hud-flag', 'exec'), ns)
         return ns
@@ -142,12 +148,48 @@ class B4OemRouteFlag(unittest.TestCase):
             ns['_set_oem_route_flag'](d, True)
             self.assertEqual(flag.stat().st_mtime_ns, mtimes)
             self.assertEqual(len(ns['logs']), nlog)
+            os.utime(flag, (1, 1))
+            d.oem_route_refresh -= 6
+            ns['_set_oem_route_flag'](d, True)
+            self.assertGreater(flag.stat().st_mtime, 1)
+            self.assertEqual(len(ns['logs']), nlog)
+            flag.unlink()
+            d.oem_route_refresh -= 6
+            ns['_set_oem_route_flag'](d, True)
+            self.assertTrue(flag.exists())
             ns['_set_oem_route_flag'](d, False)
             self.assertFalse(flag.exists())
             self.assertTrue(any('oem-route-active=0' in m for m in ns['logs']))
             # removing an already-absent flag is harmless
             d2 = Dummy()
             ns['_set_oem_route_flag'](d2, False)
+            self.assertFalse(flag.exists())
+
+    def test_disabled_start_and_exceptional_exit(self):
+        src = (CAR / 'aa-hud.py').read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            flag = Path(tmp) / 'oem-route-active'
+            ns = self.load_writer(flag)
+            ns.update(hud_disabled=lambda: True, CanRawSocket=lambda name: type('NoCAN', (), {'fd': -1})(),
+                      join_ui_session=lambda: None)
+            exec(extract(src, 'class HudTransmitter(object):', 'def reset_dist_state'), ns)
+            for disabled in (True, False):
+                ns['hud_disabled'] = lambda: disabled
+                flag.write_text('1\n')
+                tx = ns['HudTransmitter']()
+                self.assertFalse(flag.exists())
+            tx._set_oem_route_flag(True)
+
+            def fail_clear(reason):
+                self.assertFalse(flag.exists())
+                self.assertTrue(tx.closing)
+                raise RuntimeError('clear failure')
+
+            tx.send_clear = fail_clear
+            ns['tx'] = tx
+            cleanup = extract(src, '        tx.closing = True', "        log('exit')")
+            with self.assertRaisesRegex(RuntimeError, 'clear failure'):
+                exec(textwrap.dedent(cleanup), ns)
             self.assertFalse(flag.exists())
 
     def test_aahu_reader_and_ttl(self):
@@ -171,13 +213,73 @@ class B5MixTail(unittest.TestCase):
         self.assertIn('voice_tail_chunks = (mix_tail_ms + 19) / 20;', c)
         self.assertIn('getenv("AAHU_MIX_TAIL_MS")', c)
         self.assertIn('if (v > 1000) v = 1000;', c)
-        self.assertIn('if (v < 0) v = 0;', c)
+        self.assertIn('if (v < 20) v = 20;', c)
+        self.assertIn('if (voice_tail_chunks < 1) voice_tail_chunks = 1;', c)
+        self.assertIn('20~1000', (CAR / 'aahu.conf.example').read_text())
         self.assertNotIn('voice_tail_chunks = 30;', c)
         for f in ('run-aahu.sh', 'aahu.conf.example'):
             self.assertEqual((CAR / f).read_bytes(), (AA_PAYLOAD / f).read_bytes())
         r = (CAR / 'run-aahu.sh').read_text()
         self.assertIn('AAHU_MIX_TAIL_MS; do', r)
         self.assertIn('[ -n "${AAHU_MIX_TAIL_MS:-}" ] && export AAHU_MIX_TAIL_MS', r)
+
+
+@unittest.skipUnless(shutil.which('gcc'), 'requires gcc for isolated C checks')
+class BundleCChecks(unittest.TestCase):
+    def test_pulse_tail_and_marker_boundaries(self):
+        c = (SRC / 'aahu.c').read_text()
+        # Compile the production functions without linking USB, TLS or vehicle services.
+        code = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <utime.h>
+#define lg(...) ((void)0)
+static int v_idr_urgent;
+#define time(p) 1000
+"""
+        code += extract(c, '#define V_PULSE_FIRST_MS', '/* Focus off -> on')
+        code += extract(c, 'static int vwr_idr_request_due_locked', '/* The decoder is gone')
+        code += extract(c, 'static int oem_route_active(void)', 'static int aa_guard_wanted').replace('/tmp/', './')
+        code += 'static int tail(void) { int mix_tail_ms = 200; int voice_tail_chunks;\n'
+        code += extract(c, '    { const char *e = getenv("AAHU_MIX_TAIL_MS")', '    if (video_cmd && !vwr_started_thread)')
+        code += extract(c, '    voice_tail_chunks = (mix_tail_ms + 19)', '    pthread_mutex_unlock')
+        code += r"""
+    return voice_tail_chunks;
+}
+int main(void) {
+    const char *values[] = {"", "abc", "20x", "9999999999999999999999999", "0", "-1", "20", "21", "1001"};
+    int expected[] = {10, 10, 10, 10, 1, 1, 1, 2, 50};
+    for (unsigned i = 0; i < sizeof expected / sizeof *expected; i++) {
+        setenv("AAHU_MIX_TAIL_MS", values[i], 1);
+        assert(tail() == expected[i]);
+    }
+    v_idr_urgent = 1;
+    assert(vwr_idr_urgent_now_locked(100, 1));
+    v_idr_urgent = 1;
+    assert(!vwr_idr_urgent_now_locked(2099, 1));
+    assert(vwr_idr_urgent_now_locked(2100, 1));
+    v_idr_urgent = 1;
+    assert(!vwr_idr_urgent_now_locked(7099, 2));
+    assert(vwr_idr_urgent_now_locked(7100, 2));
+    assert(!oem_route_active());
+    FILE *f = fopen("oem-route-active", "w");
+    assert(f); fputs("1", f); fclose(f);
+    for (int t = 969; t <= 1001; t++) {
+        struct utimbuf stamp = {t, t};
+        assert(utime("oem-route-active", &stamp) == 0);
+        assert(oem_route_active() == (t >= 970 && t <= 1000));
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(['gcc', '-std=gnu99', '-x', 'c', '-', '-o', 'check'], cwd=tmp,
+                           text=True, input=code, check=True)
+            subprocess.run(['./check'], cwd=tmp, check=True)
 
 
 class CSourceBalance(unittest.TestCase):

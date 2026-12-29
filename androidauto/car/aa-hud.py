@@ -547,6 +547,9 @@ class HudTransmitter(object):
         self.media_yield_until = 0.0
         self.last_48f_frame = ''
         self.oem_route_flag = None
+        self.oem_route_refresh = 0.0
+        self.closing = False
+        self._set_oem_route_flag(False)  # also clear stale state in observe-only mode
 
         if hud_disabled():
             log('HUD TX disabled (kill-switch or AAHU_HUD_TX=0); observe-only mode')
@@ -700,15 +703,23 @@ class HudTransmitter(object):
             if restore_after_search:
                 self.search_restore_cantp = True
         # B4: publish the stock AppNavi active/search state for aahu.c's AA voice guard.
-        self._set_oem_route_flag(self._navi_yielded(now_p))
+        if not self.closing:
+            self._set_oem_route_flag(self._navi_yielded(now_p))
 
     def _set_oem_route_flag(self, active):
         # B4: tell aahu.c whether stock AppNavi guidance/search is active (CAN 0x0115), so its AA voice
         # guard yields without touching OEM memory. '1' = stock navi active; flag removed when idle/cleared.
-        if self.oem_route_flag == active:
-            return
         prev = self.oem_route_flag
-        self.oem_route_flag = active
+        now = time.time()
+        if prev == active:
+            if not active or 0 <= now - self.oem_route_refresh < 5:
+                return
+            try:
+                os.utime(OEM_ROUTE_FLAG_PATH, None)
+                self.oem_route_refresh = now
+                return
+            except OSError:
+                pass  # recreate a missing marker
         try:
             if active:
                 tmp = OEM_ROUTE_FLAG_PATH + '.tmp'
@@ -720,7 +731,9 @@ class HudTransmitter(object):
                 os.rename(tmp, OEM_ROUTE_FLAG_PATH)
             elif os.path.exists(OEM_ROUTE_FLAG_PATH):
                 os.remove(OEM_ROUTE_FLAG_PATH)
-            if prev is not None or active:
+            self.oem_route_flag = active
+            self.oem_route_refresh = now
+            if prev != active and (prev is not None or active):
                 log('oem-route-active=%d (%s)' % (
                     1 if active else 0,
                     'stock AppNavi guidance/search active: AA voice guard yields' if active
@@ -1455,9 +1468,13 @@ def main():
                 cur_dest_sec = -1
                 reset_dist_state(dist_st)
     finally:
+        tx.closing = True  # send_clear may poll stock navigation again
+        try:
+            tx._set_oem_route_flag(False)
+        except Exception:
+            log('oem-route-active cleanup failed')
         tx.send_clear('exit')
         tx.send_media_clear('exit')
-        tx._set_oem_route_flag(False)
         if tx.can is not None:
             tx.can.close()
         log('exit')
