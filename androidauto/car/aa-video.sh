@@ -94,8 +94,27 @@ if [ "$MIX_REQ" = 1 ] \
 fi
 
 # 2. Try standalone native FFmpeg 4.4.9 SSSE3 + XvShm decoder (BOTH 720p and 480p)
+#    B2: /tmp/aa-nativedec-failed is a 90-second TTL blacklist (first field = epoch seconds when armed), not a
+#    permanent boot-long one; after the TTL the native decoder is retried instead of staying on legacy gst.
+NATIVEDEC_TTL_S=90
+nativedec_failed_active() {
+  [ -f /tmp/aa-nativedec-failed ] || return 1
+  _ts=$(cut -d' ' -f1 /tmp/aa-nativedec-failed 2>/dev/null)
+  _now=$(date +%s 2>/dev/null || echo 0)
+  case "$_ts" in ''|*[!0-9]*) return 1 ;; esac
+  case "$_now" in ''|*[!0-9]*) return 1 ;; esac
+  [ $((_now - _ts)) -lt "$NATIVEDEC_TTL_S" ]
+}
+arm_nativedec_failed() {
+  printf '%s %s\n' "$(date +%s 2>/dev/null || echo 0)" "$1" > /tmp/aa-nativedec-failed.tmp 2>/dev/null &&
+    mv -f /tmp/aa-nativedec-failed.tmp /tmp/aa-nativedec-failed 2>/dev/null || true
+}
+if [ -f /tmp/aa-nativedec-failed ] && ! nativedec_failed_active; then
+  rm -f /tmp/aa-nativedec-failed /tmp/aa-nativedec-transient 2>/dev/null || true
+  echo "$(date 2>/dev/null) native blacklist TTL (${NATIVEDEC_TTL_S}s) expired -> retrying dh-h264dec" >> "$VLOG" 2>/dev/null
+fi
 if [ -x "$D/dh-h264dec" ] \
-   && [ ! -f /tmp/aa-nativedec-failed ] \
+   && ! nativedec_failed_active \
    && [ ! -e /rw_data/aahu/disable-nativedec ] \
    && [ ! -e /navi/AA_INSTALL/disable-nativedec ]; then
   set_active_dec native
@@ -113,8 +132,8 @@ if [ -x "$D/dh-h264dec" ] \
       ;;
     21|23|30)
       if [ -f /tmp/aa-nativedec-transient ]; then
-        printf 'native_rc=%s_twice\n' "$RC" > /tmp/aa-nativedec-failed.tmp 2>/dev/null && mv -f /tmp/aa-nativedec-failed.tmp /tmp/aa-nativedec-failed 2>/dev/null || true
-        echo "$(date 2>/dev/null) dh-h264dec transient rc=$RC twice -> disabled for boot, restarting into gst-launch" >> "$VLOG" 2>/dev/null
+        arm_nativedec_failed "native_rc=${RC}_twice"
+        echo "$(date 2>/dev/null) dh-h264dec transient rc=$RC twice -> disabled for ${NATIVEDEC_TTL_S}s (TTL), restarting into gst-launch" >> "$VLOG" 2>/dev/null
       else
         : > /tmp/aa-nativedec-transient 2>/dev/null || true
         echo "$(date 2>/dev/null) dh-h264dec transient rc=$RC (1st strike) -> retrying native" >> "$VLOG" 2>/dev/null
@@ -122,8 +141,8 @@ if [ -x "$D/dh-h264dec" ] \
       exit 1
       ;;
     *)
-      printf 'native_rc=%s\n' "$RC" > /tmp/aa-nativedec-failed.tmp 2>/dev/null && mv -f /tmp/aa-nativedec-failed.tmp /tmp/aa-nativedec-failed 2>/dev/null || true
-      echo "$(date 2>/dev/null) dh-h264dec failed (rc=$RC) -> disabled for boot, restarting into gst-launch" >> "$VLOG" 2>/dev/null
+      arm_nativedec_failed "native_rc=${RC}"
+      echo "$(date 2>/dev/null) dh-h264dec failed (rc=$RC) -> disabled for ${NATIVEDEC_TTL_S}s (TTL), restarting into gst-launch" >> "$VLOG" 2>/dev/null
       exit 1
       ;;
   esac

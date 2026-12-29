@@ -52,6 +52,10 @@ MSG_DONTWAIT = 0x40
 OFF_0115 = '\x08\x00\x00\x00\x00\x00\x00\xf0'
 OFF_0123 = '\x00\x00\x00\x00\xff\xff\x0f\xff'
 
+# B4: stock AppNavi route guidance/search state (CAN 0x0115) for aahu.c's AA voice guard.
+# '1' while stock guidance/search is active, removed (or '0') when idle/cleared so AA voice is guarded again.
+OEM_ROUTE_FLAG_PATH = '/tmp/oem-route-active'
+
 # Genesis DH 7" cluster iPod media display constants (measured 440px = 220 units)
 MAX_MEDIA_UTF16 = 31
 MARQUEE_FIT_WIDTH = 214
@@ -542,6 +546,7 @@ class HudTransmitter(object):
         self.stock_0114_ts = 0.0
         self.media_yield_until = 0.0
         self.last_48f_frame = ''
+        self.oem_route_flag = None
 
         if hud_disabled():
             log('HUD TX disabled (kill-switch or AAHU_HUD_TX=0); observe-only mode')
@@ -694,6 +699,34 @@ class HudTransmitter(object):
                 self.send_can(0x0506, f506_live)
             if restore_after_search:
                 self.search_restore_cantp = True
+        # B4: publish the stock AppNavi active/search state for aahu.c's AA voice guard.
+        self._set_oem_route_flag(self._navi_yielded(now_p))
+
+    def _set_oem_route_flag(self, active):
+        # B4: tell aahu.c whether stock AppNavi guidance/search is active (CAN 0x0115), so its AA voice
+        # guard yields without touching OEM memory. '1' = stock navi active; flag removed when idle/cleared.
+        if self.oem_route_flag == active:
+            return
+        prev = self.oem_route_flag
+        self.oem_route_flag = active
+        try:
+            if active:
+                tmp = OEM_ROUTE_FLAG_PATH + '.tmp'
+                f = open(tmp, 'w')
+                try:
+                    f.write('1\n')
+                finally:
+                    f.close()
+                os.rename(tmp, OEM_ROUTE_FLAG_PATH)
+            elif os.path.exists(OEM_ROUTE_FLAG_PATH):
+                os.remove(OEM_ROUTE_FLAG_PATH)
+            if prev is not None or active:
+                log('oem-route-active=%d (%s)' % (
+                    1 if active else 0,
+                    'stock AppNavi guidance/search active: AA voice guard yields' if active
+                    else 'stock AppNavi idle/ended: AA voice guard enabled'))
+        except Exception:
+            log('oem-route-active write failed: %s' % sys.exc_info()[1])
 
     def can_tx_allowed(self):
         if hud_disabled():
@@ -1424,6 +1457,7 @@ def main():
     finally:
         tx.send_clear('exit')
         tx.send_media_clear('exit')
+        tx._set_oem_route_flag(False)
         if tx.can is not None:
             tx.can.close()
         log('exit')

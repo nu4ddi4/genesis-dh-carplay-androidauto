@@ -55,7 +55,8 @@ load_aahu_conf() {
     . "$_tmp" >/dev/null 2>&1
     PATH="$_sp"
     for _k in AAHU_TOUCH AAHU_SCREEN AAHU_DPI AAHU_APP AAHU_MIXVIDEO AAHU_XV_PORT DH_XV_PORT AAHU_VIDEO \
-              LIBVA_DRIVER_NAME AAHU_VOICE_DEV AAHU_MIC_DEV AAHU_NAVI_MUTE AAHU_QUIET AAHU_HUD_TX AAHU_HUD_LOG AAHU_LOG; do
+              LIBVA_DRIVER_NAME AAHU_VOICE_DEV AAHU_MIC_DEV AAHU_NAVI_MUTE AAHU_QUIET AAHU_HUD_TX AAHU_HUD_LOG AAHU_LOG \
+              AAHU_MIX_TAIL_MS; do
       eval "_set=\${$_k+set}; _val=\${$_k-}"
       if [ "$_set" = "set" ]; then
         _esc=$(printf '%s' "$_val" | LC_ALL=C sed "s/'/'\\\\''/g")
@@ -72,6 +73,7 @@ load_aahu_conf /navi/AA_INSTALL/aahu.conf
 [ -n "${AAHU_MIXVIDEO:-}" ] && export AAHU_MIXVIDEO
 [ -n "${AAHU_HUD_TX:-}" ] && export AAHU_HUD_TX
 [ -n "${AAHU_HUD_LOG:-}" ] && export AAHU_HUD_LOG
+[ -n "${AAHU_MIX_TAIL_MS:-}" ] && export AAHU_MIX_TAIL_MS
 echo "$(date) start from $D; X: DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY (from ${FOUND_APP:-none})" >&2
 
 GST_DIR="$D/.gst"

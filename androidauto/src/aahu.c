@@ -722,7 +722,9 @@ static volatile int running = 1;
 static volatile int shown = 1;
 static const char *host_app;
 static int aa_guard_cfg = 1;            /* hold plughw:0,0 (mix OFF) while AA is shown so AppNavi cannot overlap/EBUSY */
-static int aa_guard_blocked = 0;        /* another OEM player (not AppNavi) owns plughw:0,0: yield until next show */
+static int aa_guard_blocked = 0;        /* another OEM player (not AppNavi) owns plughw:0,0: yield, then retry */
+static uint64_t aa_guard_blocked_ms = 0; /* mono_ms when aa_guard_blocked was set (B4: 10s TTL retry) */
+#define AA_GUARD_BLOCKED_TTL_MS 10000ULL
 
 /* ---------- AA-first on-demand voice/system PCM streamer + software gain (v7.5-beta3) ----------
  * Opens plughw:0,0 on demand when AA speaks (with 4s ring buffer + 220ms lead cushion so 0ms is
@@ -745,6 +747,7 @@ static int voice_stop_mask = 0;               /* channels awaiting drain + tail 
 static unsigned voice_start_gen[8];
 static unsigned voice_stop_gen[8];
 static int voice_tail_chunks = 0;             /* 20ms silence chunks remaining before mix OFF */
+static int mix_tail_ms = 200;                 /* B5: AAHU_MIX_TAIL_MS (default 200ms, clamp 0..1000) */
 static int voice_fd = -1;
 static pid_t voice_pid = -1;
 static int voice_started_thread = 0;
@@ -905,9 +908,38 @@ static void *pcm_owner_scan(void *arg)
     lg("pcm owner (%s): pcmC0D0p held by%s", why, out[0] ? out : " nobody");
     return NULL;
 }
+/* B4: /tmp/oem-route-active is written by aa-hud.py while stock AppNavi guidance/search is active on
+ * CAN 0x0115. Yielding the AA voice guard then lets the stock navi voice through without touching OEM memory. */
+static int oem_route_active(void)
+{
+    FILE *f = fopen("/tmp/oem-route-active", "r");
+    if (!f) return 0;
+    char b[8] = { 0 };
+    int ok = (fgets(b, sizeof b, f) != NULL);
+    fclose(f);
+    return ok && b[0] == '1';
+}
+
 static int aa_guard_wanted(void)
 {
-    if (!shown) { aa_guard_blocked = 0; return 0; }
+    if (!shown) { aa_guard_blocked = 0; aa_guard_blocked_ms = 0; return 0; }
+    if (aa_guard_blocked) {
+        uint64_t now = mono_ms();
+        if (aa_guard_blocked_ms == 0) aa_guard_blocked_ms = now;
+        if (now - aa_guard_blocked_ms >= AA_GUARD_BLOCKED_TTL_MS) {
+            aa_guard_blocked = 0;
+            aa_guard_blocked_ms = 0;
+            lg("audio device guard retry after %llums TTL", (unsigned long long)AA_GUARD_BLOCKED_TTL_MS);
+        }
+    }
+    static int oem_last = -1;
+    int oem = oem_route_active();
+    if (oem != oem_last) {
+        oem_last = oem;
+        lg("oem-route-active=%d -> %s", oem, oem ? "yielding stock AppNavi voice (AA guard off)"
+                                                : "AA voice guard enabled");
+    }
+    if (oem) return 0;
     return aa_guard_cfg && host_app && voice_session_live && !aa_guard_blocked && voice_vol > 0;
 }
 static void log_pcm_owner(const char *why)      /* why: string literal */
@@ -1037,7 +1069,9 @@ static void *voice_thread(void *arg)
                         }
                         if (own[0] && !strstr(own, "AppNavi(") && !strstr(own, "aplay(")) {
                             aa_guard_blocked = 1;
-                            lg("audio device belongs to%s: stock navi voice is not blocked this time", own);
+                            aa_guard_blocked_ms = now_g;
+                            lg("audio device belongs to%s: stock navi voice is not blocked this time (guard retries in %llus)",
+                               own, (unsigned long long)(AA_GUARD_BLOCKED_TTL_MS / 1000ULL));
                         } else if (guard_fails++ == 0) {
                             lg("audio device busy (%s ), retrying", own);
                         }
@@ -1320,7 +1354,8 @@ static void voice_on_stop(int ch)
     voice_stalled_mask &= ~(1 << ch);
     voice_stop_mask |= (1 << ch);
     voice_stop_gen[ch] = gen;
-    voice_tail_chunks = 30;  /* 30 * 20ms = 600ms tail AFTER pipe drains (<80ms) + 320ms ALSA buf */
+    /* B5: AAHU_MIX_TAIL_MS (default 200ms) tail AFTER pipe drains (<80ms) + 320ms ALSA buf */
+    voice_tail_chunks = (mix_tail_ms + 19) / 20;
     pthread_mutex_unlock(&voice_lock);
 }
 
@@ -1499,13 +1534,14 @@ static void arm_nativedec_gst_only(const char *reason)
 {
     FILE *ff = fopen("/tmp/aa-nativedec-failed.tmp", "w");
     if (ff) {
-        int ok = (fprintf(ff, "%s\n", reason) > 0 && fflush(ff) == 0);
+        /* B2: first field is epoch seconds so aa-video.sh treats this as a 90s TTL blacklist, not boot-long. */
+        int ok = (fprintf(ff, "%ld %s\n", (long)time(NULL), reason) > 0 && fflush(ff) == 0);
         int frc = fclose(ff);
         if (ok && frc == 0) {
             rename("/tmp/aa-nativedec-failed.tmp", "/tmp/aa-nativedec-failed");
         }
     }
-    lg("native decoder disabled (%s) -> falling back to legacy gst-launch ffdec_h264", reason);
+    lg("native decoder disabled for TTL (%s) -> falling back to legacy gst-launch ffdec_h264", reason);
 }
 
 static void write_active_res_file(int is_480)
@@ -1574,6 +1610,23 @@ static int vwr_idr_request_due_locked(uint64_t now)
     v_wait_idr_ms = now;
     v_last_idr_pulse_ms = now;
     return 1;
+}
+
+/* B1: a decoder loss sets v_idr_urgent. The first urgent request bypasses V_PULSE_COOLDOWN_MS so the VideoFocus
+ * pulse (and a fresh IDR) starts at once; consecutive urgent failures (fail_streak >= 2) fall back to the normal
+ * cooldown so a crash loop cannot storm VideoFocus pulses. vwr_lock held. */
+static int vwr_idr_urgent_now_locked(uint64_t now, int fail_streak)
+{
+    if (!v_idr_urgent) return 0;
+    if (fail_streak <= 1) {
+        v_idr_urgent = 0;
+        v_idr_pulsed_once = 1;
+        v_wait_idr_ms = now;
+        v_last_idr_pulse_ms = now;
+        lg("video: urgent decoder-lost IDR pulse (bypass cooldown, fail_streak=%d)", fail_streak);
+        return 1;
+    }
+    return vwr_idr_request_due_locked(now);
 }
 
 /* The decoder is gone (vwr_lock held): what is queued cannot be decoded any more, and a static screen sends
@@ -1770,6 +1823,7 @@ static void vwr_handle_sink_failure(int *vfd_p, pid_t *vpid_p, int *broken_strea
     int sink_rc = (vpid > 0) ? reap_child_pg_rc(vpid, werr == -2 ? 0 : 200) : -1;
     if (!intentional) {
         (*broken_streak_p)++;
+        int fail_streak = *broken_streak_p;
         char backend[32];
         read_active_dec_backend(backend, sizeof backend);
         if (strcmp(backend, "vaapi") == 0 && access("/tmp/aa-hwdec-failed", F_OK) != 0 &&
@@ -1795,16 +1849,20 @@ static void vwr_handle_sink_failure(int *vfd_p, pid_t *vpid_p, int *broken_strea
                 native_fail_cnt++;
                 int nf = native_fail_cnt;
                 pthread_mutex_unlock(&vwr_lock);
-                if (werr == -2 || nf >= 2) {
-                    arm_nativedec_gst_only(werr == -2 ? "stall_3s" : "native_broken");
+                /* B2: a single stall (werr == -2) retries dh-h264dec once; only the 2nd falls back to gst-only. */
+                if (nf >= 2) {
+                    arm_nativedec_gst_only(werr == -2 ? "stall_3s_twice" : "native_broken");
                     *broken_streak_p = 0;
+                } else {
+                    lg("native decoder %s (werr=%d, retry %d/2) -> retrying dh-h264dec once",
+                       werr == -2 ? "stall_3s" : "broken", werr, nf);
                 }
             }
         }
-        /* Ask for an IDR unless one is already queued or a pulse went out <2.5s ago. In the second case
-         * v_idr_urgent stays set and vwr_thread (or the next P-frame) asks as soon as the cooldown is over. */
+        /* B1: decoder lost -> ask for an IDR immediately on the 1st urgent failure; later ones use the cooldown.
+         * If not sent now, v_idr_urgent stays set and vwr_thread (or the next P-frame) asks when allowed. */
         pthread_mutex_lock(&vwr_lock);
-        do_pulse = (v_idr_urgent && vwr_idr_request_due_locked(mono_ms()));
+        do_pulse = vwr_idr_urgent_now_locked(mono_ms(), fail_streak);
         pthread_mutex_unlock(&vwr_lock);
     }
     if (do_pulse) pulse_video_focus("decoder restart");
@@ -3057,6 +3115,14 @@ int main(int argc, char **argv)
     if (touch_fifo) { pthread_create(&th, NULL, fifo_thread, NULL); pthread_detach(th); }
     pthread_create(&th, NULL, ping_thread, NULL); pthread_detach(th);
     voice_load_vol();
+    { const char *e = getenv("AAHU_MIX_TAIL_MS");
+      if (e && *e) {
+          int v = atoi(e);
+          if (v < 0) v = 0;
+          if (v > 1000) v = 1000;
+          mix_tail_ms = v;
+      }
+      lg("speaker mix tail = %dms (AAHU_MIX_TAIL_MS, default 200, clamp 0..1000)", mix_tail_ms); }
     if (video_cmd && !vwr_started_thread) {
         if (pthread_create(&th, NULL, vwr_thread, NULL) == 0) {
             vwr_started_thread = 1;

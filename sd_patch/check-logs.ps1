@@ -15,19 +15,29 @@ function Get-SnapshotReport([string]$Text) {
     $src = ''
     $tls = $failed = $fatal = $frames = $drops = $pair = $partial = $clear = $hudErr = 0
     $mix = $lost = $sink = $route = $alsa = $prior = 0
+    # Bundle B signals: B1 decoder recovery grace/drop/urgent pulse, B2 native TTL retry/legacy fallback,
+    # B4 OEM route yield + guard TTL retry, B5 AAHU_MIX_TAIL_MS config + speaker mix on->off duration.
+    $b1grace = $b1extend = $b1drop = $b1pulse = 0
+    $b2ttlretry = $b2legacy = $b2native = $b2natdisabled = $b2stallretry = $b2nativefail = 0
+    $b4oemOn = $b4oemOff = $b4guardBlocked = $b4guardRetry = $b4hudOn = $b4hudOff = 0
+    $b5cfg = 0; $b5tail = 200; $b5on = $b5off = $b5durCnt = 0
+    $b5durSum = 0.0; $b5durMax = 0.0; $b5onTs = -1.0
     foreach ($line in ($Text -split '\r?\n')) {
         if ($line.StartsWith('--- ') -or $line.StartsWith('=== ')) {
             $src = switch -Regex ($line) {
                 '^--- /rw_data/aahu/aahu\.log (?:\(tail \d+\) )?---$' { 'aa' }
                 '^--- /rw_data/aahu/hud\.log (?:\(tail \d+\) )?---$' { 'hud' }
+                '^--- /rw_data/aahu/dh-ui\.log (?:\(tail \d+\) )?---$' { 'ui' }
+                '^--- /rw_data/aahu/video-mode\.log (?:\(tail \d+\) )?---$' { 'vmd' }
                 '^--- (?:/tmp/aa-voice-err\.log|aa-voice-err \(filtered\)) ---$' { 'voice' }
                 '^--- (?:/tmp/aa-voice-err\.tail|aa-voice-err \(previous rotation\)) ---$' { 'prior' }
                 default { '' }
             }
             continue
         }
-        if ($src -eq 'aa' -and $line -match '^\[\d+\.\d+\] (.*)$') {
-            $msg = $Matches[1]
+        if ($src -eq 'aa' -and $line -match '^\[(\d+\.\d+)\] (.*)$') {
+            $aats = [double]$Matches[1]
+            $msg = $Matches[2]
             if ($msg -match '^TLS up:') { $tls++ }
             if ($msg -match '^session ended: tls handshake') { $failed++ }
             if ($msg -match '^FATAL\b') { $fatal++ }
@@ -37,15 +47,50 @@ function Get-SnapshotReport([string]$Text) {
             }
             if ($msg -match '^voice: no working sink .*prompt dropped') { $lost++ }
             if ($msg -match '^voice streamer (pipe stalled|write broken|spawn failed|sink closed)') { $sink++ }
+            # B1: immediate VideoFocus pulse after decoder loss
+            if ($msg -match '^video: urgent decoder-lost IDR pulse') { $b1pulse++ }
+            # B2: native decoder retry after a stall and TTL blacklist arming
+            if ($msg -match '^native decoder .*retrying dh-h264dec once') { $b2stallretry++ }
+            if ($msg -match '^native decoder disabled for TTL') { $b2natdisabled++ }
+            # B4: OEM route yield and guarded-device retry
+            if ($msg -match '^oem-route-active=1\b') { $b4oemOn++ }
+            if ($msg -match '^oem-route-active=0\b') { $b4oemOff++ }
+            if ($msg -match '^audio device belongs to.*guard retries in') { $b4guardBlocked++ }
+            if ($msg -match '^audio device guard retry after \d+ms TTL') { $b4guardRetry++ }
+            # B5: AAHU_MIX_TAIL_MS config line and speaker mix on->off durations
+            if ($msg -match '^speaker mix tail = (\d+)ms') { $b5cfg++; $b5tail = [int]$Matches[1] }
+            if ($msg -match '^speaker mix on \(ch\d+\)') { $b5on++; $b5onTs = $aats }
+            if ($msg -match '^speaker mix off \(ch\d+\)') {
+                $b5off++
+                if ($b5onTs -ge 0.0) {
+                    $dur = ($aats - $b5onTs) * 1000.0
+                    if ($dur -lt 0.0) { $dur += 1000000.0 }
+                    $b5durCnt++; $b5durSum += $dur
+                    if ($dur -gt $b5durMax) { $b5durMax = $dur }
+                    $b5onTs = -1.0
+                }
+            }
         } elseif ($src -eq 'aa' -and $line -match '^\[aa-mix [\d.]+\] ') {
             if ($line -match 'navigation mix on sent') { $mix++ }
             if ($line -match 'mix (on|off) failed:|no micom on the session bus|amixer cset .* failed') { $route++ }
+        } elseif ($src -eq 'ui' -and $line -match '^\[dh-ui/\w+ [\d.]+\] (.*)$') {
+            $msg = $Matches[1]
+            if ($msg -match '^video window disappeared -> holding host for [\d.]+s decoder-recovery grace') { $b1grace++ }
+            if ($msg -match '^decoder restart active -> keeping .* session \(extend ') { $b1extend++ }
+            if ($msg -match '^deactivate: .* session dropped') { $b1drop++ }
+        } elseif ($src -eq 'vmd') {
+            if ($line -match 'native blacklist TTL \(\d+s\) expired -> retrying dh-h264dec') { $b2ttlretry++ }
+            if ($line -match 'running legacy SW') { $b2legacy++ }
+            if ($line -match 'running native \(') { $b2native++ }
+            if ($line -match 'dh-h264dec (failed \(rc=|transient rc=\d+ twice)') { $b2nativefail++ }
         } elseif ($src -eq 'hud' -and $line -match '^\[aa-hud [\d.]+\] ') {
             if ($line -match 'HUD TX mtype=') {
                 if ($line -match '0115=[a-f0-9]+\(1\) 0123=[a-f0-9]+\(1\)') { $pair++ } else { $partial++ }
             }
             if ($line -match 'HUD CLEAR \(') { $clear++ }
             if ($line -match 'can0 TX .* failed|can0 unavailable|CANTP key=.* failed|micom D-Bus unavailable') { $hudErr++ }
+            if ($line -match 'oem-route-active=1\b') { $b4hudOn++ }
+            if ($line -match 'oem-route-active=0\b') { $b4hudOff++ }
         } elseif ($src -in 'voice','prior' -and $line -match 'busy|EBUSY|underrun|broken pipe|error|failed|cannot open') {
             if ($src -eq 'prior') { $prior++ } else { $alsa++ }
         }
@@ -55,6 +100,23 @@ function Get-SnapshotReport([string]$Text) {
     Format-Result 'HUD' ($partial+$hudErr) $pair "두 메시지 처리 $pair / 불완전 $partial / 해제 $clear / 통신 오류 $hudErr"
     Format-Result '안내음' ($lost+$sink+$route+$alsa) $mix "믹스 요청 $mix / 누락 $lost / 출력 오류 $sink / 경로 오류 $route / ALSA 오류 줄 $alsa"
     if ($prior) { "  [WARN] 이전 안내음 로그의 ALSA 오류 줄 $prior (현재 집계 제외)" }
+    # Bundle B lines are only emitted when the collected logs contain Bundle B signals.
+    if (($b1grace + $b1extend + $b1drop + $b1pulse) -gt 0) {
+        Format-Result 'B1 디코더 복구' $b1drop ($b1grace + $b1extend + $b1pulse) "grace $b1grace / 연장 $b1extend / 세션드롭 $b1drop / 긴급 IDR 펄스 $b1pulse"
+    }
+    if (($b2ttlretry + $b2legacy + $b2native + $b2natdisabled + $b2stallretry + $b2nativefail) -gt 0) {
+        Format-Result 'B2 디코더 폴백' ($b2legacy + $b2natdisabled) ($b2ttlretry + $b2native + $b2stallretry + $b2nativefail) "native 기동 $b2native / TTL 재시도 $b2ttlretry / stall 재시도 $b2stallretry / 실패 $b2nativefail / legacy $b2legacy / TTL 차단 $b2natdisabled"
+    }
+    if (($b4oemOn + $b4oemOff + $b4guardBlocked + $b4guardRetry + $b4hudOn + $b4hudOff) -gt 0) {
+        Format-Result 'B4 OEM 음성 양보' 0 ($b4oemOn + $b4oemOff + $b4guardBlocked + $b4guardRetry + $b4hudOn + $b4hudOff) "aahu OEM 양보 on/off $b4oemOn/$b4oemOff (hud $b4hudOn/$b4hudOff) / 가드 차단 $b4guardBlocked / TTL 재시도 $b4guardRetry"
+    }
+    if ($b5cfg -gt 0 -or ($b5on + $b5off) -gt 0) {
+        $avg = 0
+        if ($b5durCnt -gt 0) { $avg = [math]::Round($b5durSum / $b5durCnt) }
+        $cfgTxt = '설정 줄 없음(구버전)'
+        if ($b5cfg -gt 0) { $cfgTxt = "테일 ${b5tail}ms" }
+        Format-Result 'B5 믹스 테일' 0 ($b5cfg + $b5on + $b5off) "$cfgTxt / 믹스 ON $b5on OFF $b5off (구간 $b5durCnt 회 평균 ${avg}ms 최대 $([math]::Round($b5durMax))ms)"
+    }
 }
 
 function Get-LogReport($Name, [string]$Text) {

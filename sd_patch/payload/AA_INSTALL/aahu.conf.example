@@ -15,3 +15,5 @@
 #AAHU_QUIET=-q
 # HUD CAN 송신 끄고 관찰만 하기 (기본 1 = 송신, 0 = HUD TX 중지)
 #AAHU_HUD_TX=0
+# AA 안내음 종료 뒤 스피커 믹스(0x70) 유지 꼬리 시간(ms). 기본 200, 범위 0~1000
+#AAHU_MIX_TAIL_MS=200

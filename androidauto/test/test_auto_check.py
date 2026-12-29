@@ -64,6 +64,47 @@ class AutoCheck(unittest.TestCase):
     def test_missing(self):
         self.assertIn('[UNKNOWN]', self.analyze({'coverage.txt': 'OK'}))
 
+    def test_bundle_b_seen(self):
+        aa = AA + """[10.000] video: urgent decoder-lost IDR pulse (bypass cooldown, fail_streak=1)
+[10.200] native decoder stall_3s (werr=-2, retry 1/2) -> retrying dh-h264dec once
+[10.500] oem-route-active=1 -> yielding stock AppNavi voice (AA guard off)
+[15.500] oem-route-active=0 -> AA voice guard enabled
+[16.000] audio device belongs to AppVR(123): stock navi voice is not blocked this time (guard retries in 10s)
+[26.100] audio device guard retry after 10000ms TTL
+[30.000] speaker mix tail = 200ms (AAHU_MIX_TAIL_MS, default 200, clamp 0..1000)
+[31.000] speaker mix on (ch5)
+[31.450] speaker mix off (ch5)
+"""
+        ui = ('[dh-ui/aa 1700000001.10] video window disappeared -> holding host for 9.0s decoder-recovery grace\n'
+              '[dh-ui/aa 1700000010.20] decoder restart active -> keeping AA session (extend 1/3, grace 9.0s)\n')
+        vmd = ('Tue Dec 29 12:00:00 KST 2026 running native (720p): dh-h264dec -w 1280 -h 720 -t 1 -l nonref (nice=0)\n'
+               'Tue Dec 29 12:01:40 KST 2026 native blacklist TTL (90s) expired -> retrying dh-h264dec\n')
+        hud = HUD + '[aa-hud 124.00] oem-route-active=1 (stock AppNavi guidance/search active: AA voice guard yields)\n'
+        snap = ('--- /rw_data/aahu/aahu.log (tail 150) ---\n' + aa +
+                '--- /rw_data/aahu/dh-ui.log (tail 100) ---\n' + ui +
+                '--- /rw_data/aahu/video-mode.log (tail 100) ---\n' + vmd +
+                '--- /rw_data/aahu/hud.log (tail 150) ---\n' + hud)
+        report = self.analyze({'DH_LOGS_op-latest.log': snap})
+        for part in ['[SEEN] B1 디코더 복구  grace 1 / 연장 1 / 세션드롭 0 / 긴급 IDR 펄스 1',
+                     '[SEEN] B2 디코더 폴백  native 기동 1 / TTL 재시도 1 / stall 재시도 1 / 실패 0 / legacy 0 / TTL 차단 0',
+                     '[SEEN] B4 OEM 음성 양보  aahu OEM 양보 on/off 1/1 (hud 1/0) / 가드 차단 1 / TTL 재시도 1',
+                     '[SEEN] B5 믹스 테일  테일 200ms / 믹스 ON 1 OFF 1 (구간 1 회 평균 450ms 최대 450ms)']:
+            self.assertIn(part, report)
+
+    def test_bundle_b_warn(self):
+        aa = AA + """[55.000] native decoder disabled for TTL (stall_3s_twice) -> falling back to legacy gst-launch ffdec_h264
+"""
+        ui = '[dh-ui/aa 1700000020.00] deactivate: AA session dropped\n'
+        vmd = 'Tue Dec 29 12:00:05 KST 2026 running legacy SW (720p): ffdec_h264 ! xvimagesink (nice=0, force-aspect-ratio=false)\n'
+        snap = ('--- /rw_data/aahu/aahu.log (tail 150) ---\n' + aa +
+                '--- /rw_data/aahu/dh-ui.log (tail 100) ---\n' + ui +
+                '--- /rw_data/aahu/video-mode.log (tail 100) ---\n' + vmd +
+                '--- /rw_data/aahu/hud.log (tail 150) ---\n' + HUD)
+        report = self.analyze({'DH_LOGS_op-latest.log': snap})
+        self.assertIn('[WARN] B1 디코더 복구  grace 0 / 연장 0 / 세션드롭 1 / 긴급 IDR 펄스 0', report)
+        self.assertIn('[WARN] B2 디코더 폴백  native 기동 0 / TTL 재시도 0 / stall 재시도 0 / 실패 0 / legacy 1 / TTL 차단 1', report)
+        self.assertEqual(report.count('[UNKNOWN]'), 0)
+
 
 class Vehicle(unittest.TestCase):
     def test_bundle(self):
