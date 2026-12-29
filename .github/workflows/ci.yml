@@ -1,0 +1,171 @@
+# PAPA-H (nu4ddi4 fork) CI - Linux static checks + Windows PowerShell checks.
+# Upload this file as .github/workflows/ci.yml (the Pickle GitHub App token cannot write workflow files).
+# Least privilege: read-only repository contents. No secrets, no write operations.
+# Limit: the i386 `aahu` / dh-h264dec binaries are NOT rebuilt here (needs zig i386 + MeeGo rootfs);
+#        rebuilding them remains an optional future job for a self-hosted runner.
+name: ci
+
+on:
+  push:
+    branches: [main, fix/bundle-a-safety, needs-car-test]
+  pull_request:
+    branches: [main, fix/bundle-a-safety, needs-car-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.x'
+      - name: Shell syntax (sh -n / dash -n)
+        shell: bash
+        run: |
+          set -u
+          fail=0; n=0
+          while IFS= read -r -d '' f; do
+            case "$f" in androidauto/test/*) continue ;; esac
+            n=$((n+1))
+            sh -n "$f" || { echo "sh -n FAILED: $f"; fail=1; }
+            if command -v dash >/dev/null 2>&1; then
+              dash -n "$f" || { echo "dash -n FAILED: $f"; fail=1; }
+            fi
+          done < <(find androidauto/car carplay sd_patch recover -type f \( -name '*.sh' -o -name 'AppUpgrade' \) -print0 2>/dev/null | sort -z)
+          if [ -f androidauto/test/run_loopback.sh ]; then
+            bash -n androidauto/test/run_loopback.sh || fail=1
+          fi
+          echo "shell files checked: $n"
+          exit $fail
+      - name: Python byte-compile
+        shell: bash
+        run: |
+          set -u
+          fail=0
+          while IFS= read -r -d '' f; do
+            python3 -m py_compile "$f" || fail=1
+          done < <(find androidauto carplay sd_patch recover -type f -name '*.py' -print0 2>/dev/null)
+          exit $fail
+      - name: Verify MD5SUMS bundles
+        shell: bash
+        run: |
+          set -u
+          fail=0
+          for d in sd_patch/payload/AA_INSTALL sd_patch/payload/CP_INSTALL sd_patch/payload/IM_INSTALL androidauto/car/dist/AA_INSTALL carplay/car/dist/CP_INSTALL; do
+            if [ -f "$d/MD5SUMS" ]; then
+              echo "== $d"
+              (cd "$d" && md5sum -c MD5SUMS) || fail=1
+            else
+              echo "SKIP (no MD5SUMS on this ref): $d"
+            fi
+          done
+          exit $fail
+      - name: Python unit tests
+        shell: bash
+        run: |
+          set -u
+          fail=0
+          for t in recover/test_hooks.py androidauto/test/test_auto_check.py androidauto/test/test_log_collection.py androidauto/test/test_bundle_b.py; do
+            if [ -f "$t" ]; then
+              echo "== $t"
+              python3 "$t" -v || fail=1
+            else
+              echo "SKIP (not present on this ref): $t"
+            fi
+          done
+          exit $fail
+
+  windows-powershell:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.x'
+      - name: Show PowerShell hosts
+        shell: powershell
+        run: |
+          Write-Host "Windows PowerShell: $($PSVersionTable.PSVersion)"
+          & pwsh -NoProfile -Command 'Write-Host "pwsh: $($PSVersionTable.PSVersion)"'
+      - name: PowerShell 5.1 parse check (*.ps1)
+        shell: powershell
+        run: |
+          $files = Get-ChildItem -Path sd_patch, recover -Recurse -Filter *.ps1 -ErrorAction SilentlyContinue
+          if (-not $files) { Write-Host 'No .ps1 files on this ref'; exit 0 }
+          $failed = $false
+          foreach ($f in $files) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              foreach ($e in $errors) { Write-Host "ERROR $($f.FullName): $($e.Message)" }
+              $failed = $true
+            } else {
+              Write-Host "OK $($f.FullName)"
+            }
+          }
+          if ($failed) { exit 1 }
+      - name: check-logs.ps1 on synthetic ZIP (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = Join-Path 'sd_patch' 'check-logs.ps1'
+          if (-not (Test-Path $script)) { Write-Host 'SKIP: check-logs.ps1 not on this ref'; exit 0 }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = Join-Path $env:RUNNER_TEMP 'synthetic-logs.zip'
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          $nl = [Environment]::NewLine
+          $text = @(
+            '--- /rw_data/aahu/aahu.log (tail 150) ---'
+            '[1.000] TLS up: TLSv1.2'
+            '[2.000] video: urgent decoder-lost IDR pulse (bypass cooldown, fail_streak=1)'
+            '[3.000] speaker mix tail = 200ms (AAHU_MIX_TAIL_MS, default 200, clamp 0..1000)'
+            '[4.000] speaker mix on (ch5)'
+            '[4.400] speaker mix off (ch5)'
+            '--- /rw_data/aahu/dh-ui.log (tail 100) ---'
+            '[dh-ui/aa 1.00] video window disappeared -> holding host for 9.0s decoder-recovery grace'
+            '[dh-ui/aa 2.00] decoder restart active -> keeping AA session (extend 1/3, grace 9.0s)'
+            '--- /rw_data/aahu/video-mode.log (tail 100) ---'
+            'Mon Jan 01 00:00:00 KST 2026 native blacklist TTL (90s) expired -> retrying dh-h264dec'
+            '--- /rw_data/aahu/hud.log (tail 150) ---'
+            '[aa-hud 3.00] oem-route-active=1 (stock AppNavi guidance/search active: AA voice guard yields)'
+          ) -join $nl
+          $z = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
+          try {
+            $entry = $z.CreateEntry('DH_LOGS_op-latest.log')
+            $w = New-Object System.IO.StreamWriter($entry.Open())
+            try { $w.Write($text) } finally { $w.Dispose() }
+          } finally { $z.Dispose() }
+          $report = & $script -Zip $zip
+          $report | ForEach-Object { Write-Host $_ }
+          $joined = $report -join $nl
+          foreach ($needle in @('[SEEN] B1', '[SEEN] B2', '[SEEN] B4', '[SEEN] B5')) {
+            if ($joined.IndexOf($needle) -lt 0) { throw "Bundle B report line missing: $needle" }
+          }
+      - name: Python tests using pwsh (test_auto_check.py, test_log_collection.py)
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: |
+          # Both test files call `pwsh` (PowerShell 7) from PATH, which windows-latest provides.
+          # test_log_collection.py is gated on os.name == 'posix', so on Windows it reports SKIP by design;
+          # test_auto_check.py runs all 7 PowerShell cases here.
+          $fail = 0
+          foreach ($t in @('androidauto/test/test_auto_check.py', 'androidauto/test/test_log_collection.py')) {
+            if (Test-Path $t) {
+              Write-Host "== $t"
+              python $t -v
+              if ($LASTEXITCODE -ne 0) { $fail = 1 }
+            } else {
+              Write-Host "SKIP (not on this ref): $t"
+            }
+          }
+          exit $fail
