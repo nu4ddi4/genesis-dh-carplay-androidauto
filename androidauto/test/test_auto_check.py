@@ -68,6 +68,42 @@ class AutoCheck(unittest.TestCase):
     def test_missing(self):
         self.assertIn('[UNKNOWN]', self.analyze({'coverage.txt': 'OK'}))
 
+    def test_diagnostic_events(self):
+        aa = """[1.010] idr_block gate_ms=2000 fail_streak=1
+[1.020] idr_block gate_ms=5000
+[1.030] video: decoder restart -> pulsing VideoFocus for a fresh IDR
+[1.040] decoder_recovered frames=10 broken_streak=2
+[1.050] native_reset reason=frames150 native_fail_cnt=1 native_rc31_cnt=1
+[1.060] native_reset reason=ttl native_fail_cnt=2 native_rc31_cnt=0
+[1.070] native transient stream restart (rc=31, 1/6) -> keeping dh-h264dec active
+[1.080] oem_route_ignore reason=stale now=99 mtime=10
+[1.090] oem_route_ignore reason=future now=99 mtime=100
+[1.100] oem_route_init reason=no_helper result=absent
+[1.110] speaker mix tail = 200ms action=invalid applied_ms=200 voice_tail_chunks=10 raw="x" truncated=0
+[1.120] speaker mix tail = 200ms action=overflow applied_ms=200 voice_tail_chunks=10 raw="99999999999" truncated=0
+"""
+        cfg = '[1.130] speaker mix tail = 20ms action=clamp applied_ms=20 voice_tail_chunks=1 raw="0" truncated=0\n'
+        hud = '[aa-hud 123.00] oem_route_init reason=can0_failed result=failed\n'
+        snap = ('--- AA mix config (latest) ---\n' + cfg + self.snapshot(aa + cfg, hud) +
+                '--- /rw_data/aahu/video-mode.log ---\n'
+                'date native_ttl_expired reason=clock_rollback now=50 ts=100\n'
+                'date dh-h264dec transient restart (rc=31) -> keeping native enabled\n')
+        report = self.analyze({'DH_LOGS_op-latest.log': snap})
+        for item in ['VideoFocus 펄스 1 / 차단 2초 1 5초 1', '10프레임 해제 1 / 150프레임 초기화 1',
+                     'TTL 카운터 초기화 1 / 시계 역행 1 / rc=31 aahu 1 영상 1',
+                     '만료 무시 1 / 미래 무시 1 / 비활성 초기화 1 / can0 실패 1 / 정리 실패 1',
+                     'voice_tail_chunks=1 / 무효 1 오버플로 1 클램프 1']:
+            self.assertIn(item, report)
+
+    def test_truncated_config(self):
+        tail = self.snapshot('[1.000] speaker mix on (ch5)\n[1.200] speaker mix off (ch5)\n', '')
+        report = self.analyze({'DH_LOGS_op-latest.log': tail})
+        self.assertNotIn('구버전', report)
+        self.assertIn('설정 미확인', report)
+        backup = '--- AA mix config (latest) ---\n[0.001] speaker mix tail = 80ms (old)\n'
+        report = self.analyze({'DH_LOGS_op-latest.log': backup + tail})
+        self.assertIn('테일 80ms', report)
+
     def test_bundle_b_seen(self):
         aa = AA + """[10.000] video: urgent decoder-lost IDR pulse (bypass cooldown, fail_streak=1)
 [10.200] native decoder stall_3s (werr=-2, retry 1/2) -> retrying dh-h264dec once

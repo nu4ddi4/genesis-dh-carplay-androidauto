@@ -549,15 +549,21 @@ class HudTransmitter(object):
         self.oem_route_flag = None
         self.oem_route_refresh = 0.0
         self.closing = False
+        had_route = os.path.exists(OEM_ROUTE_FLAG_PATH)
         self._set_oem_route_flag(False)  # also clear stale state in observe-only mode
+        cleanup = ('failed' if self.oem_route_flag is None else
+                   ('removed' if had_route else 'absent'))
 
         if hud_disabled():
+            log('oem_route_init reason=disabled result=%s' % cleanup)
             log('HUD TX disabled (kill-switch or AAHU_HUD_TX=0); observe-only mode')
             return
 
         c = CanRawSocket('can0')
         if c.fd >= 0:
             self.can = c
+        else:
+            log('oem_route_init reason=can0_failed result=%s' % cleanup)
 
         try:
             join_ui_session()

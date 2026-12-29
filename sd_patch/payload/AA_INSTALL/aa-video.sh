@@ -112,7 +112,11 @@ arm_nativedec_failed() {
 }
 if [ -f /tmp/aa-nativedec-failed ] && ! nativedec_failed_active; then
   rm -f /tmp/aa-nativedec-failed /tmp/aa-nativedec-transient 2>/dev/null || true
-  echo "$(date 2>/dev/null) native blacklist TTL (${NATIVEDEC_TTL_S}s) expired -> retrying dh-h264dec" >> "$VLOG" 2>/dev/null
+  if [ "$_now" -gt 0 ] 2>/dev/null && [ "$_now" -lt "$_ts" ] 2>/dev/null; then
+    echo "$(date 2>/dev/null) native_ttl_expired reason=clock_rollback now=$_now ts=$_ts" >> "$VLOG" 2>/dev/null
+  else
+    echo "$(date 2>/dev/null) native blacklist TTL (${NATIVEDEC_TTL_S}s) expired -> retrying dh-h264dec" >> "$VLOG" 2>/dev/null
+  fi
 fi
 if [ -x "$D/dh-h264dec" ] \
    && ! nativedec_failed_active \

@@ -45,6 +45,32 @@ class LogCollection(unittest.TestCase):
         self.write('DH_LOGS/op-latest.log', '  \n')
         self.assertEqual(self.collect('-Target', self.sd, code=1), [])
 
+    def test_mix_config_outside_all_three_tails(self):
+        source = self.work / 'rw_data/aahu/aahu.log'
+        source.parent.mkdir(parents=True)
+        source.write_text('[0.100] speaker mix tail = 200ms\n'
+                          '[0.200] speaker mix tail = 20ms action=clamp applied_ms=20 voice_tail_chunks=1 raw="0" truncated=0\n'
+                          + '[1.000] video stats: frames=5 drops=0\n' * 180
+                          + '[2.000] speaker mix on (ch5)\n[2.100] speaker mix off (ch5)\n')
+        export = (ROOT / 'sd_patch/payload/AppUpgrade').read_text()
+        for script, dest, count in [(SUPERVISOR, 'DH_LOGS/op-latest.log', 150),
+                                    (SUPERVISOR, 'DH_LOGS/boot-snapshot.log', 100),
+                                    (export, 'diag-logs.txt', 160)]:
+            end = script.index(' (tail %d) ---' % count)
+            start = script.rindex('echo "--- AA mix config (latest) ---"', 0, end)
+            loop = script[start:script.index('done', end) + 4]
+            loop = loop.replace('/rw_data/', './rw_data/').replace('/tmp/', './tmp/')
+            snapshot = subprocess.check_output(['dash', '-c', loop], cwd=self.work, text=True)
+            self.assertEqual(snapshot.count('speaker mix tail'), 1)
+            self.assertIn('action=clamp', snapshot)
+            self.write(dest, snapshot.replace('./rw_data/', '/rw_data/'))
+        [archive] = self.collect('-Target', self.sd)
+        with zipfile.ZipFile(archive) as z:
+            report = z.read('diagnostics.txt').decode('utf-8-sig')
+        self.assertEqual(report.count('voice_tail_chunks=1 / 무효 0 오버플로 0 클램프 1'), 3)
+        self.assertEqual(report.count('테일 20ms / 믹스 ON 1 OFF 1'), 3)
+        self.assertNotIn('구버전', report)
+
     def test_rotation_and_scope(self):
         source = self.work / 'aa-voice-err.log'
         source.write_text('x' * 33000 + '\n' + ''.join('err%d\n' % i for i in range(45)))

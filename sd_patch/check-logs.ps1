@@ -22,6 +22,11 @@ function Get-SnapshotReport([string]$Text) {
     $b4oemOn = $b4oemOff = $b4guardBlocked = $b4guardRetry = $b4hudOn = $b4hudOff = 0
     $b5cfg = 0; $b5tail = 200; $b5on = $b5off = $b5durCnt = 0
     $b5durSum = 0.0; $b5durMax = 0.0; $b5onTs = -1.0
+    $block2 = $block5 = $pulseSent = $stable10 = $stable150 = 0
+    $ttlReset = $rollback = $rc31 = $rc31Video = 0
+    $ignoredStale = $ignoredFuture = $initDisabled = $initCan = $initFailed = 0
+    $cfgBackup = $cfgLast = ''
+    $adjust = @{invalid=0; overflow=0; clamp=0}
     $verLines = @()
     $skipAutoSync = 0
     foreach ($line in ($Text -split '\r?\n')) {
@@ -33,14 +38,23 @@ function Get-SnapshotReport([string]$Text) {
                 '^--- /rw_data/aahu/video-mode\.log (?:\(tail \d+\) )?---$' { 'vmd' }
                 '^--- (?:/tmp/aa-voice-err\.log|aa-voice-err \(filtered\)) ---$' { 'voice' }
                 '^--- (?:/tmp/aa-voice-err\.tail|aa-voice-err \(previous rotation\)) ---$' { 'prior' }
+                '^--- AA mix config [(]latest[)] ---$' { 'config' }
                 '^--- version ---$' { 'ver' }
-                '^==> .*video-mode\.log <==$' { 'vmd' }
+                '^==> (?:/rw_data/aahu/video-mode|/tmp/aa-video-mode)\.log <==$' { 'vmd' }
                 default { '' }
             }
             continue
         }
+        # A startup record may already have fallen outside the normal log tail.
+        if ($src -eq 'config' -and $line -match '^\[\d+\.\d+\] (speaker mix tail = \d+ms.*)$') {
+            $cfgBackup = $Matches[1]
+        }
         # start-aa/start-cp date-prefixed lines (not [sec]-prefixed): SD auto-sync skipped / VERSION mismatch
         if ($src -eq 'aa' -and $line -match '(?:start-aa|start-cp): SD bundle .* skipping auto-sync') { $skipAutoSync++ }
+        if ($src -in 'aa','hud' -and $line -match '^\[(?:aa-hud )?[\d.]+\] oem_route_init reason=(\w+) result=(\w+)') {
+            if ($Matches[1] -eq 'can0_failed') { $initCan++ } else { $initDisabled++ }
+            if ($Matches[2] -eq 'failed') { $initFailed++ }
+        }
         if ($src -eq 'aa' -and $line -match '^\[(\d+\.\d+)\] (.*)$') {
             $aats = [double]$Matches[1]
             $msg = $Matches[2]
@@ -55,6 +69,15 @@ function Get-SnapshotReport([string]$Text) {
             if ($msg -match '^voice streamer (pipe stalled|write broken|spawn failed|sink closed)') { $sink++ }
             # B1: immediate VideoFocus pulse after decoder loss
             if ($msg -match '^video: urgent decoder-lost IDR pulse') { $b1pulse++ }
+            if ($msg -match '^video: .* -> pulsing VideoFocus for a fresh IDR') { $pulseSent++ }
+            if ($msg -match '^idr_block gate_ms=2000\b') { $block2++ }
+            if ($msg -match '^idr_block gate_ms=5000\b') { $block5++ }
+            if ($msg -match '^decoder_recovered frames=10\b') { $stable10++ }
+            if ($msg -match '^native_reset reason=frames150\b') { $stable150++ }
+            if ($msg -match '^native_reset reason=ttl\b') { $ttlReset++ }
+            if ($msg -match '^native transient stream restart \(rc=31\b') { $rc31++ }
+            if ($msg -match '^oem_route_ignore reason=stale\b') { $ignoredStale++ }
+            if ($msg -match '^oem_route_ignore reason=future\b') { $ignoredFuture++ }
             # B2: native decoder retry after a stall and TTL blacklist arming
             if ($msg -match '^native decoder .*retrying dh-h264dec once') { $b2stallretry++ }
             if ($msg -match '^native decoder disabled for TTL') { $b2natdisabled++ }
@@ -64,7 +87,10 @@ function Get-SnapshotReport([string]$Text) {
             if ($msg -match '^audio device belongs to.*guard retries in') { $b4guardBlocked++ }
             if ($msg -match '^audio device guard retry after \d+ms TTL') { $b4guardRetry++ }
             # B5: AAHU_MIX_TAIL_MS config line and speaker mix on->off durations
-            if ($msg -match '^speaker mix tail = (\d+)ms') { $b5cfg++; $b5tail = [int]$Matches[1] }
+            if ($msg -match '^speaker mix tail = \d+ms') {
+                $cfgLast = $msg
+                if ($msg -match '^speaker mix tail = \d+ms action=(invalid|overflow|clamp)\b') { $adjust[$Matches[1]]++ }
+            }
             if ($msg -match '^speaker mix on \(ch\d+\)') { $b5on++; $b5onTs = $aats }
             if ($msg -match '^speaker mix off \(ch\d+\)') {
                 $b5off++
@@ -88,6 +114,8 @@ function Get-SnapshotReport([string]$Text) {
             if ($line -match '^(aahu|dhcp|imirror) \S') { $verLines += $line.Trim() }
         } elseif ($src -eq 'vmd') {
             if ($line -match 'native blacklist TTL \(\d+s\) expired -> retrying dh-h264dec') { $b2ttlretry++ }
+            if ($line -match 'native_ttl_expired reason=clock_rollback\b') { $rollback++ }
+            if ($line -match 'dh-h264dec transient restart \(rc=31\)') { $rc31Video++ }
             if ($line -match 'running legacy SW') { $b2legacy++ }
             if ($line -match 'running native \(') { $b2native++ }
             if ($line -match 'dh-h264dec (failed \(rc=|transient rc=\d+ twice)') { $b2nativefail++ }
@@ -118,11 +146,34 @@ function Get-SnapshotReport([string]$Text) {
     if (($b4oemOn + $b4oemOff + $b4guardBlocked + $b4guardRetry + $b4hudOn + $b4hudOff) -gt 0) {
         Format-Result 'B4 OEM 음성 양보' 0 ($b4oemOn + $b4oemOff + $b4guardBlocked + $b4guardRetry + $b4hudOn + $b4hudOff) "aahu OEM 양보 on/off $b4oemOn/$b4oemOff (hud $b4hudOn/$b4hudOff) / 가드 차단 $b4guardBlocked / TTL 재시도 $b4guardRetry"
     }
+    if ($block2 + $block5 + $pulseSent + $stable10 + $stable150) {
+        Format-Result 'B1 IDR' 0 1 "VideoFocus 펄스 $pulseSent / 차단 2초 $block2 5초 $block5 / 연속 10프레임 해제 $stable10 / 150프레임 초기화 $stable150"
+    }
+    if ($ttlReset + $rollback + $rc31 + $rc31Video) {
+        Format-Result 'B2 재시도' $rollback 1 "TTL 카운터 초기화 $ttlReset / 시계 역행 $rollback / rc=31 aahu $rc31 영상 $rc31Video"
+    }
+    if ($ignoredStale + $ignoredFuture + $initDisabled + $initCan + $initFailed) {
+        Format-Result 'B4 경로 플래그' ($ignoredStale + $ignoredFuture + $initCan + $initFailed) 1 "만료 무시 $ignoredStale / 미래 무시 $ignoredFuture / 비활성 초기화 $initDisabled / can0 실패 $initCan / 정리 실패 $initFailed"
+    }
+    # The dedicated copy and the tail can contain the very same startup line.
+    if (!$cfgLast) {
+        $cfgLast = $cfgBackup
+        if ($cfgLast -match '^speaker mix tail = \d+ms action=(invalid|overflow|clamp)\b') { $adjust[$Matches[1]]++ }
+    }
+    if ($cfgLast -match '^speaker mix tail = (\d{1,5})ms\b') {
+        $b5cfg = 1
+        $b5tail = [int]$Matches[1]
+    }
     if ($b5cfg -gt 0 -or ($b5on + $b5off) -gt 0) {
         $avg = 0
         if ($b5durCnt -gt 0) { $avg = [math]::Round($b5durSum / $b5durCnt) }
-        $cfgTxt = '설정 줄 없음(구버전)'
+        $cfgTxt = '설정 미확인(수집 구간에 없음)'
         if ($b5cfg -gt 0) { $cfgTxt = "테일 ${b5tail}ms" }
+        if ($cfgLast -match '^speaker mix tail = \d+ms action=(\w+) applied_ms=\d+ voice_tail_chunks=(\d+)') {
+            $action = $Matches[1]
+            $chunks = $Matches[2]
+            Format-Result 'B5 설정' ($adjust.invalid + $adjust.overflow + $adjust.clamp) 1 "처리 $action / 적용 ${b5tail}ms / voice_tail_chunks=$chunks / 무효 $($adjust.invalid) 오버플로 $($adjust.overflow) 클램프 $($adjust.clamp)"
+        }
         $b5note = ''
         if ($b5on -gt $b5off) { $b5note = " / OFF 누락 $($b5on - $b5off)회(믹스 고착 의심)" }
         Format-Result 'B5 믹스 테일' ($b5on -gt $b5off) ($b5cfg + $b5on + $b5off) "$cfgTxt / 믹스 ON $b5on OFF $b5off (구간 $b5durCnt 회 평균 ${avg}ms 최대 $([math]::Round($b5durMax))ms)$b5note"

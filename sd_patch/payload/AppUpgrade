@@ -242,6 +242,8 @@ if [ -n "$LOGSD" ]; then
     echo "--- key findings (Xv candidates / pcm owner / dropped prompts / CP route data) ---"
     grep -hE "Xv adaptor|Xv candidate|Xv grabbed|preferred Xv" /rw_data/aahu/video-mode.log /rw_data/dhcp/video-mode.log /rw_data/imirror/video-mode.log 2>/dev/null | tail -n 24
     grep -hE "pcm owner|prompt dropped|navi.200.|HUD: req|hud: |stock navi voice|audio device|mic source|mic owner" /rw_data/aahu/aahu.log /rw_data/dhcp/dhcp.log 2>/dev/null | tail -n 80
+    echo "--- AA mix config (latest) ---"
+    grep -E "^\[[0-9]+[.][0-9]+\] speaker mix tail = " /rw_data/aahu/aahu.log 2>/dev/null | tail -n 1
     for lf in /rw_data/cp-appupgrade.log /rw_data/aahu/aahu.log /rw_data/aahu/dh-ui.log /rw_data/aahu/hud.log /rw_data/dhcp/dhcp.log /rw_data/dhcp/hud.log /rw_data/dhcp/dh-ui.log /rw_data/imirror/imirror.log /rw_data/imirror/im-ui.log; do
       [ -f "$lf" ] || continue
       echo "--- $lf (tail 160) ---"

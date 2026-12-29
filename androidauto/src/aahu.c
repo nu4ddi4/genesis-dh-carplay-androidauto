@@ -917,9 +917,22 @@ static int oem_route_active(void)
     char b[8] = { 0 };
     struct stat st;
     time_t now = time(NULL);
-    int ok = now != (time_t)-1 && fstat(fileno(f), &st) == 0 &&
-             st.st_mtime <= now && now - st.st_mtime <= 30 &&
+    int stamped = now != (time_t)-1 && fstat(fileno(f), &st) == 0;
+    int ok = stamped && st.st_mtime <= now && now - st.st_mtime <= 30 &&
              fgets(b, sizeof b, f) != NULL;
+    if (stamped && (st.st_mtime > now || now - st.st_mtime > 30)) {
+        /* Voice polls frequently; bound warnings even if wall time jumps. */
+        static uint64_t last_warn_ms;
+        static int last_reason;
+        int reason = st.st_mtime > now ? 1 : 2;
+        uint64_t ms = mono_ms();
+        if (reason != last_reason || ms - last_warn_ms >= 60000ULL) {
+            lg("oem_route_ignore reason=%s now=%ld mtime=%ld",
+               reason == 1 ? "future" : "stale", (long)now, (long)st.st_mtime);
+            last_reason = reason;
+            last_warn_ms = ms;
+        }
+    }
     fclose(f);
     return ok && b[0] == '1';
 }
@@ -1610,7 +1623,15 @@ static int vwr_idr_request_due_locked(uint64_t now)
     if (v_wait_idr_ms == 0) v_wait_idr_ms = now;
     if (!v_idr_urgent && now - v_wait_idr_ms < (v_idr_pulsed_once ? V_PULSE_REPEAT_MS : V_PULSE_FIRST_MS)) return 0;
     if (v_last_idr_pulse_ms && (now < v_last_idr_pulse_ms ||
-        now - v_last_idr_pulse_ms < V_PULSE_COOLDOWN_MS)) return 0;
+        now - v_last_idr_pulse_ms < V_PULSE_COOLDOWN_MS)) {
+        /* One hit per cooldown, not per poll or queued P-frame. */
+        static uint64_t logged_pulse_ms;
+        if (v_idr_urgent && logged_pulse_ms != v_last_idr_pulse_ms) {
+            logged_pulse_ms = v_last_idr_pulse_ms;
+            lg("idr_block gate_ms=5000");
+        }
+        return 0;
+    }
     v_idr_urgent = 0;
     v_idr_pulsed_once = 1;
     v_wait_idr_ms = now;
@@ -1623,7 +1644,14 @@ static int vwr_idr_urgent_now_locked(uint64_t now, int fail_streak)
 {
     if (!v_idr_urgent) return 0;
     if (v_last_idr_pulse_ms && (now < v_last_idr_pulse_ms ||
-        now - v_last_idr_pulse_ms < V_PULSE_MIN_MS)) return 0;
+        now - v_last_idr_pulse_ms < V_PULSE_MIN_MS)) {
+        static uint64_t logged_pulse_ms;
+        if (logged_pulse_ms != v_last_idr_pulse_ms) {
+            logged_pulse_ms = v_last_idr_pulse_ms;
+            lg("idr_block gate_ms=2000 fail_streak=%d", fail_streak);
+        }
+        return 0;
+    }
     if (fail_streak <= 1) {
         v_idr_urgent = 0;
         v_idr_pulsed_once = 1;
@@ -1949,9 +1977,11 @@ static void *vwr_thread(void *arg)
              * the prior retry budget before that, never between two native stalls. */
             if (access("/tmp/aa-nativedec-failed", F_OK) == 0) {
                 pthread_mutex_lock(&vwr_lock);
+                int prev_fail = native_fail_cnt, prev_rc31 = native_rc31_cnt;
                 native_fail_cnt = 0;
                 native_rc31_cnt = 0;
                 pthread_mutex_unlock(&vwr_lock);
+                lg("native_reset reason=ttl native_fail_cnt=%d native_rc31_cnt=%d", prev_fail, prev_rc31);
             }
             unlink("/tmp/aa-active-dec");
             int fd = -1;
@@ -1995,12 +2025,17 @@ static void *vwr_thread(void *arg)
         } else {
             if (it.is_frame) {
                 native_ok_frames++;
-                if (native_ok_frames == 10) broken_streak = 0;
+                if (native_ok_frames == 10) {
+                    if (broken_streak) lg("decoder_recovered frames=10 broken_streak=%d", broken_streak);
+                    broken_streak = 0;
+                }
                 if (native_ok_frames == 150) {
                     pthread_mutex_lock(&vwr_lock);
+                    int prev_fail = native_fail_cnt, prev_rc31 = native_rc31_cnt;
                     native_fail_cnt = 0;
                     native_rc31_cnt = 0;
                     pthread_mutex_unlock(&vwr_lock);
+                    lg("native_reset reason=frames150 native_fail_cnt=%d native_rc31_cnt=%d", prev_fail, prev_rc31);
                 }
                 unsigned long ms = (unsigned long)(t1 >= t0 ? (t1 - t0) : 0);
                 pthread_mutex_lock(&vwr_lock);
@@ -3126,20 +3161,39 @@ int main(int argc, char **argv)
     pthread_create(&th, NULL, ping_thread, NULL); pthread_detach(th);
     /* With HUD disabled the helper may never start to clear the previous route. */
     const char *hud_tx = getenv("AAHU_HUD_TX");
-    if (!hud_cmd || (hud_tx && strcmp(hud_tx, "1") != 0)) unlink("/tmp/oem-route-active");
+    if (!hud_cmd || (hud_tx && strcmp(hud_tx, "1") != 0)) {
+        int rc = unlink("/tmp/oem-route-active");
+        lg("oem_route_init reason=%s result=%s", hud_cmd ? "tx_disabled" : "no_helper",
+           rc == 0 ? "removed" : (errno == ENOENT ? "absent" : "failed"));
+    }
     voice_load_vol();
     { const char *e = getenv("AAHU_MIX_TAIL_MS");
+      const char *action = e ? "invalid" : "default";
       if (e && *e) {
           char *end;
           errno = 0;
           long v = strtol(e, &end, 10);
+          if (errno == ERANGE) action = "overflow";
           if (!errno && end != e && *end == '\0') {
+              action = (v < 20 || v > 1000) ? "clamp" : "valid";
               if (v < 20) v = 20;
               if (v > 1000) v = 1000;
               mix_tail_ms = (int)v;
           }
       }
-      lg("speaker mix tail = %dms (AAHU_MIX_TAIL_MS, default 200, clamp 20..1000)", mix_tail_ms); }
+      /* Escape control bytes and delimiters so bad input cannot inject another log record. */
+      char raw[4 * 96 + 1];
+      size_t used = 0, i = 0;
+      for (; e && e[i] && i < 96; i++) {
+          unsigned char ch = (unsigned char)e[i];
+          if (ch < 32 || ch >= 127 || ch == '"' || ch == '\\') {
+              snprintf(raw + used, 5, "\\x%02x", (unsigned)ch);
+              used += 4;
+          } else raw[used++] = (char)ch;
+      }
+      raw[used] = 0;
+      lg("speaker mix tail = %dms action=%s applied_ms=%d voice_tail_chunks=%d raw=\"%s\" truncated=%d",
+         mix_tail_ms, action, mix_tail_ms, (mix_tail_ms + 19) / 20, raw, e && e[i]); }
     if (video_cmd && !vwr_started_thread) {
         if (pthread_create(&th, NULL, vwr_thread, NULL) == 0) {
             vwr_started_thread = 1;

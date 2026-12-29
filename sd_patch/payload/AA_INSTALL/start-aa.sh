@@ -292,6 +292,8 @@ export_boot_logs_once() {
       echo "--- /etc/mtab ---"; grep -E 'navi|rw_data|media|sd[a-z]|mmc' /etc/mtab 2>/dev/null
       echo "--- ps ---"; (ps -ef 2>/dev/null || ps 2>/dev/null) | grep -E 'aahu|dh-h264dec|dhcp|dh-ui|aa-hud|aa-mix|gst-launch|AppNavi|AppHome|AppSettings|UIStateManager' | grep -v grep
       echo "--- dmesg (mmc/fat/navi/usb tail 50) ---"; dmesg 2>/dev/null | grep -v 'Overlay2 Check failed' | grep -iE 'mmc|fat|vfat|navi|io error|readonly|remount|usb|emgd|vaapi|mixvideo|segfault|oom' | tail -n 50
+      echo "--- AA mix config (latest) ---"
+      grep -E "^\[[0-9]+[.][0-9]+\] speaker mix tail = " /rw_data/aahu/aahu.log 2>/dev/null | tail -n 1
       for tf in /rw_data/aahu/video-mode.log /rw_data/dhcp/video-mode.log /rw_data/cp-appupgrade.log /rw_data/aahu/aahu.log /rw_data/aahu/dh-ui.log /rw_data/dhcp/dhcp.log /rw_data/dhcp/dh-ui.log /rw_data/aahu/hud.log /rw_data/dhcp/hud.log; do
         [ -f "$tf" ] || continue
         echo "--- $tf (tail 100) ---"
@@ -426,6 +428,8 @@ dump_oplog() {
           echo "--- $lf (tail 400) ---"
           tail -n 400 "$lf" 2>/dev/null
         done
+        echo "--- AA mix config (latest) ---"
+        grep -E "^\[[0-9]+[.][0-9]+\] speaker mix tail = " /rw_data/aahu/aahu.log 2>/dev/null | tail -n 1
         for lf in /rw_data/aahu/aahu.log /rw_data/aahu/dh-ui.log /rw_data/aahu/hud.log /rw_data/dhcp/dhcp.log /rw_data/dhcp/hud.log /rw_data/dhcp/dh-ui.log /rw_data/imirror/imirror.log /rw_data/imirror/im-ui.log; do
           [ -f "$lf" ] || continue
           echo "--- $lf (tail 150) ---"

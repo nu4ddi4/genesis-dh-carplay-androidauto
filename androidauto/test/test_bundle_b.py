@@ -94,11 +94,16 @@ class B2NativeTTL(unittest.TestCase):
             flag.write_text('999910 native_rc=21\n')
             p = self.run_snippet(tmp, 'nativedec_failed_active && echo ACTIVE || echo INACTIVE; [ -f ' + str(flag) + ' ] && echo LEFT || echo REMOVED')
             self.assertEqual(p.stdout.strip().splitlines(), ['INACTIVE', 'REMOVED'])
+            self.assertIn('native blacklist TTL (90s) expired', (Path(tmp) / 'vlog').read_text())
+            (Path(tmp) / 'vlog').write_text('')
             # Future timestamps must not pin the fallback after a clock correction.
             flag.write_text('1000001 stall_3s_twice\n')
             p = self.run_snippet(tmp, 'nativedec_failed_active && echo ACTIVE || echo INACTIVE')
             self.assertEqual(p.stdout.strip(), 'INACTIVE')
             self.assertFalse(flag.exists())
+            msg = (Path(tmp) / 'vlog').read_text()
+            self.assertIn('reason=clock_rollback now=1000000 ts=1000001', msg)
+            self.assertNotIn('TTL (90s) expired', msg)
             # legacy flag without epoch -> treated as expired (retry, never permanent)
             flag.write_text('native_rc=21\n')
             p = self.run_snippet(tmp, 'nativedec_failed_active && echo ACTIVE || echo INACTIVE')
@@ -177,6 +182,8 @@ class B4OemRouteFlag(unittest.TestCase):
                 ns['hud_disabled'] = lambda: disabled
                 flag.write_text('1\n')
                 tx = ns['HudTransmitter']()
+                reason = 'disabled' if disabled else 'can0_failed'
+                self.assertIn('oem_route_init reason=%s result=removed' % reason, ns['logs'])
                 self.assertFalse(flag.exists())
             tx._set_oem_route_flag(True)
 
@@ -238,7 +245,9 @@ class BundleCChecks(unittest.TestCase):
 #include <sys/stat.h>
 #include <time.h>
 #include <utime.h>
-#define lg(...) ((void)0)
+#define lg(...) do { printf(__VA_ARGS__); puts(""); } while (0)
+static uint64_t fake_ms = 100;
+#define mono_ms() fake_ms
 static int v_idr_urgent;
 #define time(p) 1000
 """
@@ -261,9 +270,11 @@ int main(void) {
     v_idr_urgent = 1;
     assert(vwr_idr_urgent_now_locked(100, 1));
     v_idr_urgent = 1;
+    assert(!vwr_idr_urgent_now_locked(2000, 1));
     assert(!vwr_idr_urgent_now_locked(2099, 1));
     assert(vwr_idr_urgent_now_locked(2100, 1));
     v_idr_urgent = 1;
+    assert(!vwr_idr_urgent_now_locked(7000, 2));
     assert(!vwr_idr_urgent_now_locked(7099, 2));
     assert(vwr_idr_urgent_now_locked(7100, 2));
     assert(!oem_route_active());
@@ -273,13 +284,26 @@ int main(void) {
         struct utimbuf stamp = {t, t};
         assert(utime("oem-route-active", &stamp) == 0);
         assert(oem_route_active() == (t >= 970 && t <= 1000));
+        if (t == 969) {
+            fake_ms += 59999;
+            assert(!oem_route_active());
+            fake_ms++;
+            assert(!oem_route_active());
+        }
     }
 }
 """
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(['gcc', '-std=gnu99', '-x', 'c', '-', '-o', 'check'], cwd=tmp,
                            text=True, input=code, check=True)
-            subprocess.run(['./check'], cwd=tmp, check=True)
+            logs = subprocess.check_output(['./check'], cwd=tmp, text=True)
+            self.assertEqual(logs.count('idr_block gate_ms=2000'), 1)
+            self.assertEqual(logs.count('idr_block gate_ms=5000'), 1)
+            self.assertEqual(logs.count('oem_route_ignore reason=stale'), 2)
+            self.assertEqual(logs.count('oem_route_ignore reason=future'), 1)
+            self.assertIn('action=overflow applied_ms=200 voice_tail_chunks=10', logs)
+            self.assertIn('action=clamp applied_ms=20 voice_tail_chunks=1 raw="0"', logs)
+            self.assertIn('action=invalid applied_ms=200 voice_tail_chunks=10 raw="abc"', logs)
 
 
 class CSourceBalance(unittest.TestCase):
