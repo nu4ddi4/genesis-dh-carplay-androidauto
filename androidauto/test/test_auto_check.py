@@ -1,8 +1,12 @@
 """Run Windows log analysis on synthetic collector archives."""
+import hashlib
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -105,6 +109,215 @@ class AutoCheck(unittest.TestCase):
         self.assertIn('[WARN] B2 디코더 폴백  native 기동 0 / TTL 재시도 0 / stall 재시도 0 / 실패 0 / legacy 1 / TTL 차단 1', report)
         self.assertEqual(report.count('[UNKNOWN]'), 0)
 
+    def test_oplog_real_headers_version_and_skip_warning(self):
+        # Shape written by start-aa.sh dump_oplog(): version block, per-file video-mode header, tail'd logs.
+        snap = ('=== DH OP-LOG SNAPSHOT Tue Dec 29 13:00:00 KST 2026 up=100 ===\n'
+                '--- version ---\n'
+                'aahu 2026-12-29 R1.1.2 (v8.4)\n'
+                'dhcp 2026-12-25 R1.1.1 (v8.3)\n'
+                'imirror 2026-12-23 v1.5\n'
+                '--- res/im status ---\nactive-res=720p active-dec=native\n'
+                '--- video mode log (Xv candidates + per-file tail 120) ---\n'
+                '--- /rw_data/aahu/video-mode.log ---\n'
+                'Tue Dec 29 12:00:00 KST 2026 running native (720p): dh-h264dec -w 1280 -h 720\n'
+                'Tue Dec 29 12:01:40 KST 2026 native blacklist TTL (90s) expired -> retrying dh-h264dec\n'
+                '--- /rw_data/dhcp/video-mode.log ---\n'
+                'Tue Dec 29 12:02:00 KST 2026 running native (720p): dh-h264dec\n'
+                '--- /rw_data/aahu/aahu.log (tail 150) ---\n'
+                '[1.001] TLS up: TLSv1.2 cipher\n'
+                'Tue Dec 29 13:15:39 KST 2026 start-aa: SD bundle (unknown) older/invalid vs installed (unknown), skipping auto-sync\n'
+                '--- /rw_data/aahu/hud.log (tail 150) ---\n' + HUD)
+        report = self.analyze({'DH_LOGS_op-latest.log': snap})
+        self.assertIn('[SEEN] VERSION  aahu 2026-12-29 R1.1.2 (v8.4) | dhcp 2026-12-25 R1.1.1 (v8.3) | imirror 2026-12-23 v1.5', report)
+        self.assertIn('[WARN] SD 자동 동기화 건너뜀 1 회', report)
+        self.assertIn('[SEEN] B2 디코더 폴백  native 기동 2 / TTL 재시도 1 / stall 재시도 0 / 실패 0 / legacy 0 / TTL 차단 0', report)
+
+    def test_legacy_video_mode_tail_header_still_parsed(self):
+        snap = ('--- video mode log (Xv candidates + tail 40) ---\n'
+                '==> /rw_data/aahu/video-mode.log <==\n'
+                'Tue Dec 29 12:00:05 KST 2026 running legacy SW (720p): ffdec_h264 ! xvimagesink\n'
+                '==> /tmp/aa-video-mode.log <==\n'
+                'Tue Dec 29 12:01:40 KST 2026 native blacklist TTL (90s) expired -> retrying dh-h264dec\n'
+                '--- /rw_data/aahu/aahu.log (tail 150) ---\n' + AA +
+                '--- /rw_data/aahu/hud.log (tail 150) ---\n' + HUD)
+        report = self.analyze({'DH_LOGS_op-prev.log': snap})
+        self.assertIn('[WARN] B2 디코더 폴백  native 기동 0 / TTL 재시도 1 / stall 재시도 0 / 실패 0 / legacy 1 / TTL 차단 0', report)
+
+    def test_b5_missing_off_is_warn(self):
+        aa = ('[30.000] speaker mix tail = 200ms (AAHU_MIX_TAIL_MS, default 200, clamp 20..1000)\n'
+              '[31.000] speaker mix on (ch5)\n'
+              '[32.000] speaker mix on (ch5)\n'
+              '[32.450] speaker mix off (ch5)\n')
+        report = self.analyze({'DH_LOGS_op-latest.log': self.snapshot(aa, HUD)})
+        self.assertIn('[WARN] B5 믹스 테일  테일 200ms / 믹스 ON 2 OFF 1 (구간 1 회 평균 450ms 최대 450ms) / OFF 누락 1회(믹스 고착 의심)', report)
+
+    def test_b5_off_lead_from_truncated_tail_stays_seen(self):
+        aa = ('[30.000] speaker mix tail = 200ms (AAHU_MIX_TAIL_MS, default 200, clamp 20..1000)\n'
+              '[30.100] speaker mix off (ch5)\n'
+              '[31.000] speaker mix on (ch5)\n'
+              '[31.450] speaker mix off (ch5)\n')
+        report = self.analyze({'DH_LOGS_op-latest.log': self.snapshot(aa, HUD)})
+        self.assertIn('[SEEN] B5 믹스 테일  테일 200ms / 믹스 ON 1 OFF 2 (구간 1 회 평균 450ms 최대 450ms)', report)
+
+
+class SafetyHardening(unittest.TestCase):
+    """H1 VERSION guard, M2 failed-bundle launch gate and the real op-latest video-mode header."""
+
+    def test_payload_version_parses_with_ver_num(self):
+        script = (ROOT / 'sd_patch/payload/AA_INSTALL/start-aa.sh').read_text()
+        fn = script[script.index('ver_num() {'):script.index('if [ -z "${AAHU_SELF_UPDATED:-}" ]')]
+
+        def ver_num(text):
+            with tempfile.TemporaryDirectory() as tmp:
+                f = Path(tmp) / 'VERSION'
+                f.write_text(text + '\n')
+                return subprocess.check_output(['dash', '-c', fn + '\nver_num "$1"', 'x', str(f)], text=True).strip()
+
+        aa = (ROOT / 'sd_patch/payload/AA_INSTALL/VERSION').read_text().strip()
+        cp = (ROOT / 'sd_patch/payload/CP_INSTALL/VERSION').read_text().strip()
+        self.assertEqual(aa, 'aahu 2026-12-29 R1.1.2 (v8.4)')
+        self.assertEqual(ver_num(aa), '1010102')
+        self.assertEqual(ver_num(cp), '1010101')
+        # the old bare src-<hash> format parsed to an empty version (H1)
+        self.assertEqual(ver_num('aahu 2026-12-29 src-bb6e1ab7'), '')
+        # make-bundle.sh emits an R#.#.# token on future rebuilds
+        for path, var in (('androidauto/car/make-bundle.sh', 'AA_RELEASE'),
+                          ('carplay/car/make-bundle.sh', 'CP_RELEASE')):
+            mb = (ROOT / path).read_text()
+            self.assertIn('${%s:-R1.1.2}' % var, mb)
+            self.assertIn('$OUT/VERSION', mb)
+
+    def _run_autosync(self, rel, name, prefix, inst_ver, sd_ver):
+        src = (ROOT / rel).read_text()
+        block = src[src.index('ver_num() {'):src.index('echo "$(date) start-%s: ready' % prefix.lower())]
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            sd = t / 'sdin'
+            navi = t / 'navi'
+            inst = t / 'inst'
+            for d in (sd, navi, inst):
+                d.mkdir()
+            (inst / 'VERSION').write_text(inst_ver + '\n')
+            (inst / 'MD5SUMS').write_text(
+                hashlib.md5((inst / 'VERSION').read_bytes()).hexdigest() + '  VERSION\n')
+            starter = inst / ('start-%s.sh' % ('aa' if prefix == 'AA' else 'cp'))
+            starter.write_text('#!/bin/sh\necho RELAUNCHED >> "%s"\nexit 0\n' % (t / 'log'))
+            starter.chmod(0o755)
+            (sd / 'VERSION').write_text(sd_ver + '\n')
+            (sd / 'install.sh').write_text('#!/bin/sh\necho INSTALLED >> "%s"\nexit 0\n' % (t / 'log'))
+            (sd / 'MD5SUMS').write_text(''.join(
+                hashlib.md5((sd / f).read_bytes()).hexdigest() + '  ' + f + '\n'
+                for f in ('VERSION', 'install.sh')))
+            code = block.replace('/navi/' + name, '@SD@').replace('/navi', '@NAVI@')
+            code = code.replace('@SD@', str(sd)).replace('@NAVI@', str(navi))
+            head = 'LOG="%s"\nD="%s"\nunset %sHU_SELF_UPDATED\n' % (t / 'log', inst, prefix)
+            r = subprocess.run(['dash', '-c', head + code], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return (t / 'log').read_text() if (t / 'log').exists() else ''
+
+    def test_h1_unknown_installed_version_never_autosyncs(self):
+        for rel, name, prefix in (('sd_patch/payload/AA_INSTALL/start-aa.sh', 'AA_INSTALL', 'AA'),
+                                  ('sd_patch/payload/CP_INSTALL/start-cp.sh', 'CP_INSTALL', 'CP')):
+            with self.subTest(prefix=prefix):
+                # installed VERSION unparseable + numeric SD bundle -> skip (never a downgrade)
+                log = self._run_autosync(rel, name, prefix,
+                                         'aahu 2026-12-29 src-bb6e1ab7', 'aahu 2026-12-26 R1.1.1 (v8.3)')
+                self.assertIn('skipping auto-sync', log)
+                self.assertNotIn('INSTALLED', log)
+                self.assertNotIn('RELAUNCHED', log)
+                # older numeric SD bundle -> skip
+                log = self._run_autosync(rel, name, prefix,
+                                         'aahu 2026-12-25 R1.1.1 (v8.3)', 'aahu 2026-12-26 R1.1.0 (v8.0)')
+                self.assertIn('skipping auto-sync', log)
+                self.assertNotIn('INSTALLED', log)
+                # unparseable SD VERSION -> skip
+                log = self._run_autosync(rel, name, prefix,
+                                         'aahu 2026-12-25 R1.1.1 (v8.3)', 'aahu 2026-12-29 src-bb6e1ab7')
+                self.assertIn('skipping auto-sync', log)
+                self.assertNotIn('INSTALLED', log)
+                # newer numeric SD bundle -> still accepted
+                log = self._run_autosync(rel, name, prefix,
+                                         'aahu 2026-12-25 R1.1.1 (v8.3)', 'aahu 2026-12-29 R1.1.2 (v8.4)')
+                self.assertIn('auto-updating', log)
+                self.assertIn('INSTALLED', log)
+                self.assertIn('RELAUNCHED', log)
+
+    def test_m2_failed_bundle_supervisor_not_launched(self):
+        src = (ROOT / 'sd_patch/payload/AppUpgrade').read_text()
+        block = src[src.index('INSTALLED=0\nFAIL=0\n'):
+                    src.index('# Show a 4-second on-screen X11 confirmation banner')]
+
+        def run(ok_cp, ok_aa):
+            with tempfile.TemporaryDirectory() as tmp:
+                t = Path(tmp)
+                sd = t / 'sd'
+                sd.mkdir()
+                for name, ok in (('CP_INSTALL', ok_cp), ('AA_INSTALL', ok_aa)):
+                    d = sd / name
+                    d.mkdir()
+                    (d / 'install.sh').write_text('#!/bin/sh\nexit %d\n' % (0 if ok else 1))
+                    (d / 'payload.bin').write_text('x')
+                    (d / 'MD5SUMS').write_text(''.join(
+                        hashlib.md5((d / f).read_bytes()).hexdigest() + '  ' + f + '\n'
+                        for f in ('install.sh', 'payload.bin')))
+                rw = t / 'rw_data'
+                for sub, starter, key in (('dhcp', 'start-cp.sh', 'cp'), ('aahu', 'start-aa.sh', 'aa')):
+                    (rw / sub).mkdir(parents=True)
+                    p = rw / sub / starter
+                    p.write_text('#!/bin/sh\necho ran > "%s"\n' % (t / ('ran-' + key)))
+                    p.chmod(0o755)
+                (t / 'log').write_text('')
+                code = block.replace('/rw_data/', str(rw) + '/')
+                head = ('SDROOT="%s"\nlog() { echo "$*" >> "%s/log"; }\n'
+                        'log_raw() { echo "$*" >> "%s/log"; }\nrestore_sd_ro() { :; }\n'
+                        % (sd, t, t))
+                r = subprocess.run(['dash', '-c', head + code], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                for _ in range(40):
+                    if (t / 'ran-cp').exists() or (t / 'ran-aa').exists():
+                        break
+                    time.sleep(0.05)
+                time.sleep(0.2)
+                return (t / 'ran-cp').exists(), (t / 'ran-aa').exists(), (t / 'log').read_text()
+
+        cp, aa, log = run(True, False)
+        self.assertEqual((cp, aa), (True, False))
+        self.assertIn('AA_INSTALL failed - supervisor not launched', log)
+        cp, aa, log = run(False, True)
+        self.assertEqual((cp, aa), (False, True))
+        self.assertIn('CP_INSTALL failed - supervisor not launched', log)
+        cp, aa, log = run(True, True)
+        self.assertEqual((cp, aa), (True, True))
+
+    def test_oplog_video_mode_header_matches_check_logs(self):
+        script = (ROOT / 'sd_patch/payload/AA_INSTALL/start-aa.sh').read_text()
+        start = script.index('        echo "--- video mode log (Xv candidates')
+        end = script.index('        echo "--- audio now (live) ---"')
+        snippet = script[start:end]
+        self.assertNotIn('tail -n 40 /rw_data/aahu/video-mode.log', snippet)
+        self.assertIn('echo "--- $vf ---"', snippet)
+        # Run the exact shell snippet the vehicle executes, against temporary paths.
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            for rel in ('rw_data/aahu/video-mode.log', 'rw_data/dhcp/video-mode.log', 'tmp/aa-video-mode.log'):
+                p = t / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text('Tue Dec 29 12:00:00 KST 2026 running native (720p): dh-h264dec\n'
+                             'Tue Dec 29 12:01:40 KST 2026 native blacklist TTL (90s) expired -> retrying dh-h264dec\n')
+            code = snippet.replace('/rw_data/', './rw_data/').replace('/tmp/', './tmp/')
+            out = subprocess.check_output(['dash', '-c', code], cwd=t, text=True)
+        self.assertIn('--- ./rw_data/aahu/video-mode.log ---', out)
+        self.assertIn('--- ./rw_data/dhcp/video-mode.log ---', out)
+        self.assertNotIn('==> ', out)  # old multi-file tail "==> file <==" header is gone
+        # check-logs.ps1 header patterns accept the new --- header and the legacy ==> header.
+        ps = (ROOT / 'sd_patch/check-logs.ps1').read_text(encoding='utf-8-sig')
+        patterns = [line.split("'")[1] for line in ps.splitlines() if 'video-mode' in line and '{' in line]
+        self.assertGreaterEqual(len(patterns), 2, patterns)
+        compiled = [re.compile(p) for p in patterns]
+        self.assertTrue(any(r.match('--- /rw_data/aahu/video-mode.log ---') for r in compiled), patterns)
+        self.assertTrue(any(r.match('--- /rw_data/aahu/video-mode.log (tail 100) ---') for r in compiled), patterns)
+        self.assertTrue(any(r.match('==> /rw_data/aahu/video-mode.log <==') for r in compiled), patterns)
+
 
 class Vehicle(unittest.TestCase):
     def test_bundle(self):
@@ -112,6 +325,13 @@ class Vehicle(unittest.TestCase):
         self.assertNotIn('DH AUTO-CHECK', script)
         self.assertNotIn('dh-oplog', script)
         self.assertEqual(script, (ROOT / 'sd_patch/payload/AA_INSTALL/start-aa.sh').read_text())
+        # source folders stay byte-identical to the payload bundles they produce
+        for src, payload in (('androidauto/car/start-aa.sh', 'sd_patch/payload/AA_INSTALL/start-aa.sh'),
+                             ('androidauto/car/install.sh', 'sd_patch/payload/AA_INSTALL/install.sh'),
+                             ('carplay/car/start-cp.sh', 'sd_patch/payload/CP_INSTALL/start-cp.sh'),
+                             ('carplay/car/install.sh', 'sd_patch/payload/CP_INSTALL/install.sh'),
+                             ('carplay/car/AppUpgrade', 'sd_patch/payload/AppUpgrade')):
+            self.assertEqual((ROOT / src).read_bytes(), (ROOT / payload).read_bytes(), src)
 
 
 if __name__ == '__main__':

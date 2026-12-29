@@ -9,8 +9,9 @@
 #   3. This script safely preserves logs to DH_LOGS/, stops all patch daemons, restores AppNavi
 #      priority/affinity, removes /rw_data/{aahu,dhcp,imirror}, removes all patch hooks from
 #      /home/meego/myip.sh, cleans patch artifacts (AA_INSTALL, CP_INSTALL, IM_INSTALL, AppUpgrade,
-#      AppUpgrade.stock.bak, cp-appupgrade.log, dh-hwinfo.log, diag-logs.txt) from the SD card, and
-#      returns the vehicle to 100% pure factory stock (DH_LOGS/ and DH_STOCK/ are preserved).
+#      cp-appupgrade.log, dh-hwinfo.log, diag-logs.txt) from the SD card, puts the stock AppUpgrade
+#      back from AppUpgrade.stock.bak when that backup is a valid ELF, and returns the vehicle to
+#      100% pure factory stock (DH_LOGS/ and DH_STOCK/ are preserved).
 #      If cleanup fails, show a red PARTIAL banner and keep the recovery script when possible
 #      so the update can be retried.
 #
@@ -260,11 +261,38 @@ valid_hooks() {
     END { if (block != "") exit 1 }
   ' "$1"
 }
+# M5: if the hook markers in myip.sh are damaged/unbalanced, restore the pre-install backup
+# (myip.sh.before-aa/.before-cp/.before-im from /rw_data/*), checked with `sh -n` and swapped in
+# via temp file + atomic mv, instead of stopping in PARTIAL with a half-stripped myip.sh.
+restore_myip_from_backup() {
+  _myip=$1
+  [ -f "$_myip" ] && [ ! -L "$_myip" ] || return 1
+  for _bk in /rw_data/aahu/myip.sh.before-aa /rw_data/dhcp/myip.sh.before-cp /rw_data/imirror/myip.sh.before-im; do
+    [ -s "$_bk" ] || continue
+    if ! sh -n "$_bk" 2>/dev/null; then
+      log "WARNING: backup $_bk failed sh -n - skipping"
+      continue
+    fi
+    _tmp=""
+    if _tmp=$(dh_mktemp "${_myip%/*}" "${_myip##*/}.restore") &&
+       cp "$_bk" "$_tmp" 2>/dev/null && chmod 755 "$_tmp" 2>/dev/null &&
+       sh -n "$_tmp" 2>/dev/null && mv -f "$_tmp" "$_myip" 2>/dev/null; then
+      log "hook markers damaged - restored myip.sh from $_bk"
+      return 0
+    fi
+    [ -z "$_tmp" ] || rm -f "$_tmp" 2>/dev/null
+  done
+  return 1
+}
 cleanup_internal() {
   MYIP=/home/meego/myip.sh
   if ! valid_hooks "$MYIP"; then
-    internal_cleanup_failed "unsafe hook markers or unreadable $MYIP; kept patch files"
-    return 1
+    if restore_myip_from_backup "$MYIP"; then
+      :
+    else
+      internal_cleanup_failed "unsafe hook markers or unreadable $MYIP; kept patch files"
+      return 1
+    fi
   fi
   CREATED_MYIP=0
   for u in /rw_data/aahu/created-myip /rw_data/dhcp/created-myip /rw_data/imirror/created-myip; do
@@ -338,7 +366,8 @@ sd_artifact() {
 if [ "$INTERNAL_CLEAN_FAIL" = 1 ]; then
   log "kept the recovery SD contents so internal cleanup can be retried"
 elif [ -d "$SDROOT" ] && [ -w "$SDROOT" ]; then
-  for pf in AA_INSTALL CP_INSTALL IM_INSTALL AppUpgrade.stock.bak .dh-sd-write.lock cp-appupgrade.log dh-hwinfo.log diag-logs.txt diag-logs.txt.old; do
+  # AppUpgrade.stock.bak is handled later (M6: restored to AppUpgrade once everything else succeeded).
+  for pf in AA_INSTALL CP_INSTALL IM_INSTALL .dh-sd-write.lock cp-appupgrade.log dh-hwinfo.log diag-logs.txt diag-logs.txt.old; do
     sd_artifact "$pf"
   done
 else
@@ -530,6 +559,39 @@ if ! RECOVERY_COPY=$(dh_mktemp /tmp .dh-recovery-entry) ||
   fail_recovery "RECOVERY BACKUP FAILED" "Keep the recovery SD and retry Update."
 fi
 sd_artifact AppUpgrade
+if [ "$SD_CLEAN_FAIL" = 1 ]; then
+  fail_recovery "SD CLEANUP FAILED" "Check the SD card and retry Update."
+fi
+# M6: put the stock AppUpgrade back from AppUpgrade.stock.bak instead of deleting both copies.
+# This script runs from its /tmp copy (the SD AppUpgrade was just removed), so writing the SD file is safe.
+# A missing/empty/non-ELF backup is kept intact and logged; a failed restore triggers the normal retry path.
+is_elf() {
+  # ELF magic 7f 45 4c 46: bytes 2-4 are "ELF" (same check as Test-IsElf in patch-sd.ps1)
+  [ -f "$1" ] && [ -s "$1" ] && [ "$(head -c 4 "$1" 2>/dev/null | tail -c 3 2>/dev/null)" = "ELF" ]
+}
+STOCK_BAK="$SDROOT/AppUpgrade.stock.bak"
+if [ -e "$STOCK_BAK" ]; then
+  if is_elf "$STOCK_BAK"; then
+    if cp -p "$STOCK_BAK" "$SDROOT/.AppUpgrade.stock.tmp" 2>/dev/null &&
+       mv -f "$SDROOT/.AppUpgrade.stock.tmp" "$SDROOT/AppUpgrade" 2>/dev/null; then
+      log "restored stock AppUpgrade from AppUpgrade.stock.bak"
+      if rm -f "$STOCK_BAK" 2>/dev/null; then
+        log "removed SD patch artifact: $STOCK_BAK"
+      else
+        SD_CLEAN_FAIL=1
+        SD_CLEAN_WHY="${SD_CLEAN_WHY}${SD_CLEAN_WHY:+ }AppUpgrade.stock.bak(left)"
+        log "ERROR: restored AppUpgrade but failed to remove SD artifact: $STOCK_BAK"
+      fi
+    else
+      rm -f "$SDROOT/.AppUpgrade.stock.tmp" 2>/dev/null
+      SD_CLEAN_FAIL=1
+      SD_CLEAN_WHY="${SD_CLEAN_WHY}${SD_CLEAN_WHY:+ }AppUpgrade.stock.bak(restore failed)"
+      log "ERROR: failed to restore AppUpgrade from $STOCK_BAK (backup kept)"
+    fi
+  else
+    log "WARNING: $STOCK_BAK is empty or not an ELF - kept intact (not restored, not deleted)"
+  fi
+fi
 if [ "$SD_CLEAN_FAIL" = 1 ]; then
   fail_recovery "SD CLEANUP FAILED" "Check the SD card and retry Update."
 fi

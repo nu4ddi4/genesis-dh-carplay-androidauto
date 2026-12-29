@@ -297,10 +297,12 @@ install_bundle() {
   fi
 }
 
-install_bundle CP_INSTALL || FAIL=1
-install_bundle AA_INSTALL || FAIL=1
+# M2: remember which bundles installed cleanly - a failed/partial bundle must NOT be launched.
+CP_OK=1; AA_OK=1; IM_OK=1
+install_bundle CP_INSTALL || { FAIL=1; CP_OK=0; }
+install_bundle AA_INSTALL || { FAIL=1; AA_OK=0; }
 # Optional Dongle-Free iPhone Mirror bundle (never fails AA/CP install if absent or skipped)
-install_bundle IM_INSTALL || log "IM_INSTALL skipped or optional install error (non-fatal)"
+install_bundle IM_INSTALL || { IM_OK=0; log "IM_INSTALL skipped or optional install error (non-fatal)"; }
 if [ "$INSTALLED" -eq 0 ]; then
   log "ERROR: zero bundles installed (SD unreadable or missing AA_INSTALL/CP_INSTALL)"
   FAIL=1
@@ -325,9 +327,18 @@ launch_bg() {
   fi
 }
 
-launch_bg /rw_data/dhcp/start-cp.sh
-launch_bg /rw_data/aahu/start-aa.sh
-launch_bg /rw_data/imirror/start-im.sh
+launch_ok() {
+  # M2: launch a supervisor only when its bundle installed OK in this run (or was absent from the SD).
+  # A bundle that failed mid-copy must not be started over the previous/partial files.
+  if [ "$1" != 1 ]; then
+    log "$2 failed - supervisor not launched"
+    return 0
+  fi
+  launch_bg "$3"
+}
+launch_ok "$CP_OK" CP_INSTALL /rw_data/dhcp/start-cp.sh
+launch_ok "$AA_OK" AA_INSTALL /rw_data/aahu/start-aa.sh
+launch_ok "$IM_OK" IM_INSTALL /rw_data/imirror/start-im.sh
 
 # Show a 4-second on-screen X11 confirmation banner (pure-ASCII Python 2.6, non-fatal if no X11)
 show_banner() {

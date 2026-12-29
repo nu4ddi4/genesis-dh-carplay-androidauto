@@ -11,7 +11,10 @@ cp "$HERE/run-aahu.sh" "$HERE/aa-mix.py" "$HERE/aa-hud.py" "$HERE/aa-mic.sh" "$H
 cp "$HERE/start-aa.sh" "$HERE/install.sh" "$HERE/uninstall.sh" "$HERE/aa-video.sh" "$HERE/aa-voice.sh" "$HERE/dh-ui.py" "$HERE/aahu.conf.example" "$HERE/README-설치.txt" "$OUT/"
 : > "$OUT/use-usb"
 src_sum=$(cat "$HERE/../src/aahu.c" | md5sum | cut -c1-8)
-echo "aahu $(date +%Y-%m-%d) src-$src_sum" > "$OUT/VERSION"
+# VERSION must contain an R<maj>.<min>.<pat> token: start-aa.sh ver_num() parses it (legacy fallback
+# v#.#) to reject downgrades during boot auto-sync. A bare "src-<hash>" string parses to an empty
+# number, which disables auto-sync and lets an older numeric SD bundle look newer. Bump on release.
+echo "aahu $(date +%Y-%m-%d) ${AA_RELEASE:-R1.1.2} (${AA_LEGACY_VER:-v8.4} src-$src_sum)" > "$OUT/VERSION"
 chmod 755 "$OUT/aahu" "$OUT/dh-h264dec" "$OUT/libdh-mixwin.so" "$OUT"/*.sh "$OUT/aa-mix.py" "$OUT/aa-hud.py" "$OUT/dh-ui.py"
 # DOS line endings would break the scripts on the head unit
 if grep -l $'\r' "$OUT"/*.sh "$OUT/aa-mix.py" "$OUT/aa-hud.py" "$OUT/dh-ui.py" "$OUT/aahu.conf.example"; then echo "CRLF found"; exit 1; fi

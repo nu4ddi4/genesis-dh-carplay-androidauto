@@ -137,7 +137,7 @@
 
 1. SD카드를 PC에 꽂고 **`Patch-SD.cmd`** 를 더블클릭합니다.
 2. 키보드에서 **`2`** (완전 순정 복원)를 누르고 **엔터**를 누릅니다.
-   * 릴리즈 ZIP에 함께 들어 있는 `recover\AppUpgrade`를 SD카드 루트에 배치하고, 패치 폴더(`AA_INSTALL`/`CP_INSTALL`/`IM_INSTALL`)와 패치 로그를 SD에서 정리합니다. (`DH_LOGS\`와 `AppUpgrade.stock.bak`은 보존되며 `.stock.bak`은 차량 복원 시 함께 삭제됩니다)
+   * 릴리즈 ZIP에 함께 들어 있는 `recover\AppUpgrade`를 SD카드 루트에 배치하고, 패치 폴더(`AA_INSTALL`/`CP_INSTALL`/`IM_INSTALL`)와 패치 로그를 SD에서 정리합니다. (`DH_LOGS\`와 `AppUpgrade.stock.bak`은 보존되며, 차량 복원 시 순정 `AppUpgrade.stock.bak`(ELF)을 `AppUpgrade` 자리로 되돌려 놓고 `.stock.bak`을 정리합니다)
    * 화면에 **`차량 완전 순정 복원 SD 준비 완료`** 안내가 뜨면 다음 단계로 진행합니다.
    * `sd_patch` 폴더만 단독으로 꺼낸 경우(`recover` 폴더 없음)에는 **SD카드만** 복원됩니다(순정 `AppUpgrade.stock.bak` → `AppUpgrade`). 이때는 완료 문구에 `SD카드만 순정 복원 완료 (차량 내부는 아직 패치 상태!)` 경고가 표시되며, 차량 내부까지 지우려면 [`recover` 릴리즈](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/recover)의 **`Patch-Recover-SD.cmd`** 를 사용하세요. (`AppUpgrade.stock.bak`이 없으면 복원하지 않고 오류로 중단합니다)
 3. SD카드를 안전하게 제거해 차량 내비 슬롯에 꽂고 시동을 켭니다.
@@ -153,7 +153,7 @@
 <summary>🔧 개발자·기술 정보 보기 (클릭해서 펼치기)</summary>
 
 * **대상 기종**: 2015 한국형 제네시스 DH 9.2" DIS 2세대 (Intel Atom i686, MeeGo 1.2, Linux 2.6.37, Python 2.6, glibc 2.15, `DH.KOR.SOP.10.065`)
-* **최신 버전**: `aahu 2026-12-25 R1.1.1 (v8.3)` / `dhcp 2026-12-25 R1.1.1 (v8.3)` / `imirror 2026-12-23 v1.5`
+* **최신 버전**: `aahu 2026-12-29 R1.1.2 (v8.4)` / `dhcp 2026-12-25 R1.1.1 (v8.3)` / `imirror 2026-12-23 v1.5`
 * **주요 기능**: 최신 FFmpeg 4.4.9 SSSE3 네이티브 XvShm 디코더(`dh-h264dec`, **720p HD 무드롭 — 실차 AA 20~30 FPS · CarPlay 19.3~20.0 FPS 0 drops**), **무-시그널 `AppNavi` 스레드별 `nice +10` CPU 양보**(스마트 크루즈 1Hz 도로정보 유지 + `AppNavi` 크래시/중복 실행 원천 차단), CarPlay **연결 시 0.3초 자동 전환** · **VideoFocus(`501`/`12`) 즉시 복귀** · **AA 동일 화면 우선순위** · **HUD TBT 연동(`DHCP_DASHINFO=7`, 2023+ 동글 펌웨어)** · **아이폰 자체 마이크(`DHCP_MIC_OWNER=phone`)**, **AA·CarPlay 화면 중 순정 내비 음성 차단(`AAHU_NAVI_MUTE` / `DHCP_NAVI_MUTE`) & HUD 순정 제한속도(`0x01E5`) 숨김**, `MediaAck` 백프레셔, **DIS 조그다이얼 & 핸들 음성버튼**, **순정 내비 음량으로 안내음 조절(화면 볼륨 바 기본 숨김) + ALSA Line-Out 자동 언뮤트**, **CarPlay AUX 동시 출력(`0x70` 믹스) 및 BT 직결 무-메아리·HFP 분리**, 순정 HUD TBT 연동(ADAS/SCC CAN 송신 전면 차단), 무-끊김 AA·CarPlay 안내음성 스트리머, 차량 I2S 마이크 클럭(`libDHAVN_gpioCtl` `0x741b`/`0x741c`) 안전 제어 및 순정 `card 1` 점유 보호, 헤드라이트 동기 자동 주·야간 다크모드, 우측 세로 볼륨 OSD, 16KB 단일 URB USB 안정화.
 * **수동 복사 설치**: SD카드 루트의 기존 `AppUpgrade`를 `AppUpgrade.stock.bak`으로 이름 변경 후 `sd_patch/payload/`의 `AppUpgrade`, `AA_INSTALL`, `CP_INSTALL`, `IM_INSTALL` 항목 복사.
 * **폴더 구성**: `androidauto/`(AA·`dh-h264dec` C 소스·LGPL 고지·빌드), `carplay/`(CarPlay C 소스·빌드), `imirror/`(아이폰 USB 미러링 C 소스·테스트), `sd_patch/`(SD 자동 패처·로그 수집기·페이로드·설치설명서·기술기록·진단도구).

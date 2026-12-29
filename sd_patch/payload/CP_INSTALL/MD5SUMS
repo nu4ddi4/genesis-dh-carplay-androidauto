@@ -1,8 +1,8 @@
-f11f06995e61740183c5927c7b20eb50  install.sh
+958ef094aa5c7e1ef2adad8f31714874  install.sh
 97b0cbb923a03291d290e19295d7593f  dhcp
 9d825928cced7138eea4e0070655cd5d  libdh-mixwin.so
 5c6974bb6667ec5656e3dbae3408ce92  run-dhcp.sh
-7397b41a0b0f45221b0d067aaec40e8d  start-cp.sh
+f6b754889bc62c0dafd8fc50eadcc864  start-cp.sh
 a644dd2b0207bef0a7b71655b7650502  cp-video.sh
 e9991e1dd2bce00d9c1619669045b7bb  cp-audio.sh
 12984fb26d19d0c9614ce5b1823d3656  cp-mic.sh

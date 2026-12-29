@@ -218,11 +218,13 @@ if [ -z "${AAHU_SELF_UPDATED:-}" ] && [ -f /navi/AA_INSTALL/MD5SUMS ] && [ -f /n
   SD_VN=$(ver_num /navi/AA_INSTALL/VERSION)
   CUR_VN=$(ver_num "$D/VERSION")
   VER_OK=1
+  # Fail closed: if either version is empty/non-numeric we cannot order them, so never auto-sync.
+  # (An unknown installed version must not let an older numeric SD bundle look newer and downgrade.)
   case "$SD_VN" in
     ''|*[!0-9]*) VER_OK=0 ;;
     *)
       case "$CUR_VN" in
-        ''|*[!0-9]*) ;;
+        ''|*[!0-9]*) VER_OK=0 ;;
         *) [ "$SD_VN" -lt "$CUR_VN" ] && VER_OK=0 ;;
       esac
       ;;
@@ -260,11 +262,12 @@ export_boot_logs_once() {
         echo "$(date) start-aa: could not restore /navi to read-only" >> "$LOG"
         return 1
       fi
-      RESTORE_RO_DONE=1
       if [ "$_sync_failed" = 1 ]; then
         echo "$(date) start-aa: sync failed before restoring /navi read-only" >> "$LOG"
         return 1
       fi
+      # Only mark done after the read-only remount (and sync) really succeeded, so the EXIT trap retries on failure.
+      RESTORE_RO_DONE=1
       return 0
     }
     trap 'restore_ro' EXIT
@@ -359,9 +362,14 @@ dump_oplog() {
         (ps -eo pid,ppid,pcpu,pmem,rss,args 2>/dev/null || ps -ef 2>/dev/null || ps 2>/dev/null) | grep -E "PID|aahu|dh-h264dec|dhcp|imirror|im-ui|dh-ui|aa-hud|aa-mix|aa-mic|arecord|aplay|gst-launch|start-aa|start-cp|start-im|AppNavi|AppMedia|AppVR|Overlay2|Xorg" | grep -v grep
         echo "--- usb ---"
         for vf in /sys/bus/usb/devices/*/idVendor; do [ -r "$vf" ] && echo "$(dirname "$vf"): $(cat "$vf"):$(cat "$(dirname "$vf")/idProduct" 2>/dev/null)"; done
-        echo "--- video mode log (Xv candidates + tail 40) ---"
+        echo "--- video mode log (Xv candidates + per-file tail 120) ---"
         grep -hE "Xv adaptor|Xv candidate|Xv grabbed|preferred Xv" /rw_data/aahu/video-mode.log /rw_data/dhcp/video-mode.log /rw_data/imirror/video-mode.log 2>/dev/null | tail -n 24 || true
-        tail -n 40 /rw_data/aahu/video-mode.log /tmp/aa-video-mode.log /rw_data/dhcp/video-mode.log /rw_data/imirror/video-mode.log 2>/dev/null || true
+        # Per-file headers match diag-logs.txt and check-logs.ps1 (the multi-file tail "==> file <==" headers are not parsed).
+        for vf in /rw_data/aahu/video-mode.log /tmp/aa-video-mode.log /rw_data/dhcp/video-mode.log /rw_data/imirror/video-mode.log; do
+          [ -f "$vf" ] || continue
+          echo "--- $vf ---"
+          tail -n 120 "$vf" 2>/dev/null || true
+        done
         echo "--- audio now (live) ---"
         echo "pcm0p: $(head -n 2 /proc/asound/card0/pcm0p/sub0/status 2>/dev/null | tr "\n" " ")"
         amixer -c 0 cget numid=3 2>/dev/null | tr "\n" " "; echo

@@ -19,9 +19,11 @@
 3. 차량 화면에서 [홈] -> [설정] -> [시스템 정보] -> [업데이트] 를 1회 누릅니다.
    - 초록색 "DH FACTORY STOCK RESTORED OK!" 배너가 뜨면 복원 완료입니다.
    - 차량 내부 패치 파일, 자동 실행 훅, SD카드 패치 파일이 모두 자동 삭제됩니다.
-     (SD: AA_INSTALL, CP_INSTALL, IM_INSTALL, AppUpgrade, AppUpgrade.stock.bak,
-      cp-appupgrade.log, dh-hwinfo.log, diag-logs.txt·.old / 내부: /rw_data/{aahu,dhcp,imirror},
-      cp-appupgrade.log, dh-recover.log, myip.sh 훅)
+     (SD: AA_INSTALL, CP_INSTALL, IM_INSTALL, 복원용 AppUpgrade, cp-appupgrade.log, dh-hwinfo.log,
+      diag-logs.txt·.old / 내부: /rw_data/{aahu,dhcp,imirror}, cp-appupgrade.log, dh-recover.log,
+      myip.sh 훅)
+   - SD의 순정 백업 AppUpgrade.stock.bak(ELF)은 삭제하지 않고 AppUpgrade 자리로 되돌려 놓습니다.
+     (백업이 비었거나 ELF가 아니면 지우지 않고 그대로 둡니다)
    - 차량 내부 정리가 실패하면 "STOCK RESTORE PARTIAL - INTERNAL CLEANUP FAILED"가 표시됩니다.
      복원용 SD 파일을 보존하므로 같은 카드로 업데이트를 다시 실행할 수 있습니다.
    - "STOCK RESTORE PARTIAL - SD CLEANUP FAILED"가 표시되면 SD 쓰기 상태를 확인한 뒤 다시 실행하세요.

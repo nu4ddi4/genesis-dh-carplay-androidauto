@@ -190,11 +190,13 @@ if [ -z "${DHCP_SELF_UPDATED:-}" ] && [ -f /navi/CP_INSTALL/MD5SUMS ] && [ -f /n
   SD_VN=$(ver_num /navi/CP_INSTALL/VERSION)
   CUR_VN=$(ver_num "$D/VERSION")
   VER_OK=1
+  # Fail closed: if either version is empty/non-numeric we cannot order them, so never auto-sync.
+  # (An unknown installed version must not let an older numeric SD bundle look newer and downgrade.)
   case "$SD_VN" in
     ''|*[!0-9]*) VER_OK=0 ;;
     *)
       case "$CUR_VN" in
-        ''|*[!0-9]*) ;;
+        ''|*[!0-9]*) VER_OK=0 ;;
         *) [ "$SD_VN" -lt "$CUR_VN" ] && VER_OK=0 ;;
       esac
       ;;

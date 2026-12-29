@@ -11,6 +11,30 @@ DST=$R/rw_data/aahu
 M=$R/home/meego/myip.sh
 say() { echo "[AA 설치] $*"; }
 fail() { echo "[AA 설치] 실패: $*"; exit 1; }
+# Line number of the LAST top-level "exit" line (column 0, outside any if/case/loop/brace block), or 0.
+# The boot hook is appended at top level, or inserted before this exit - never inside a conditional exit (M3).
+hook_exit_lineno() {
+  awk '
+    function is_open(t) { return (t == "if" || t == "case" || t == "for" || t == "while" || t == "until" || t == "select") }
+    {
+      n++
+      if (depth == 0 && $0 ~ /^exit([ \t]|$)/) last = n
+      l = $0
+      if (l ~ /^[ \t]*#/) next
+      gsub(/[;|&()<>]/, " ", l)
+      m = split(l, w, /[ \t]+/)
+      for (i = 1; i <= m; i++) {
+        t = w[i]
+        if (is_open(t)) depth++
+        else if (t == "fi" || t == "esac" || t == "done") depth--
+        else if (t == "{") depth++
+        else if (t == "}") depth--
+      }
+      if (depth < 0) depth = 0
+    }
+    END { print last + 0 }
+  ' "$1" 2>/dev/null
+}
 [ -n "$R" ] || [ "$(id -u)" = 0 ] || fail "root 로 실행해야 합니다"
 [ -d "$R/rw_data" ] || fail "/rw_data 가 없습니다"
 [ -d "$R/home/meego" ] || fail "/home/meego 가 없습니다"
@@ -32,7 +56,7 @@ for f in $FILES; do
 done
 [ -f "$SRC/MD5SUMS" ] && { cp "$SRC/MD5SUMS" "$DST/.MD5SUMS.tmp" && mv -f "$DST/.MD5SUMS.tmp" "$DST/MD5SUMS" 2>/dev/null; }
 chmod 755 "$DST/aahu" "$DST/dh-h264dec" "$DST/libdh-mixwin.so" "$DST/run-aahu.sh" "$DST/start-aa.sh" "$DST/aa-video.sh" "$DST/aa-voice.sh" "$DST/aa-mic.sh" "$DST/aa-mix.py" "$DST/aa-hud.py" "$DST/dh-ui.py" "$DST/uninstall.sh" || fail "권한 설정 실패"
-rm -f "$DST/disable" "$DST/auto-480p" "$DST/res-mode" 2>/dev/null || true
+rm -f "$DST/auto-480p" "$DST/res-mode" 2>/dev/null || true   # M4: keep the user's "$DST/disable" kill switch
 if [ -z "$R" ]; then
   rm -f /tmp/aa-res-480p /tmp/aa-nativedec-failed /tmp/aa-nativedec-transient /tmp/aa-mixvideo-failed 2>/dev/null || true
   "$DST/dh-h264dec" -b /dev/null >/dev/null 2>&1
@@ -46,6 +70,8 @@ if [ -z "$R" ]; then
   esac
 fi
 say "파일 복사: $DST ($(cat "$DST/VERSION"))"
+# M1: flush the copied bundle to disk before touching myip.sh (power-loss safety on update)
+sync
 if [ ! -f "$M" ]; then
   printf '#!/bin/sh\n' > "$M" || fail "$M 를 만들 수 없습니다"
   : > "$DST/created-myip"
@@ -55,26 +81,38 @@ fi
 if grep -q '>>> aahu' "$M"; then
   say "시작 줄은 이미 있음"
 else
-  # Ensure trailing newline and insert before any final "exit" line
-  [ -s "$M" ] && [ -n "$(tail -c 1 "$M")" ] && printf '\n' >> "$M"
+  # M3: build the edited copy in $TMPM, validate it with `sh -n`, then replace myip.sh atomically.
+  # Insert before the last TOP-LEVEL exit (never inside an `if ... exit ... fi` or a function).
   TMPM="$DST/.myip.tmp"
-  if grep -qE '^[[:space:]]*exit([[:space:]]|$)' "$M"; then
-    awk '
-      !done && /^[ \t]*exit([ \t]|$)/ {
+  rm -f "$TMPM" 2>/dev/null
+  EXIT_LN=$(hook_exit_lineno "$M")
+  case "${EXIT_LN:-0}" in ''|*[!0-9]*) EXIT_LN=0 ;; esac
+  if [ "$EXIT_LN" -gt 0 ]; then
+    awk -v at="$EXIT_LN" '
+      NR == at && !done {
         print "# >>> aahu (Android Auto): /rw_data/aahu/uninstall.sh removes this block"
         print "[ -x /rw_data/aahu/start-aa.sh ] && /rw_data/aahu/start-aa.sh </dev/null >/dev/null 2>&1 &"
         print "# <<< aahu"
-        done=1
+        done = 1
       }
       { print }
-    ' "$M" > "$TMPM" && mv -f "$TMPM" "$M" || fail "$M 갱신 실패"
+    ' "$M" > "$TMPM" || { rm -f "$TMPM" 2>/dev/null; fail "$M 갱신 실패"; }
   else
-    cat >> "$M" <<'EOF'
+    cp "$M" "$TMPM" || { rm -f "$TMPM" 2>/dev/null; fail "$M 갱신 실패"; }
+    [ -s "$M" ] && [ -n "$(tail -c 1 "$M")" ] && printf '\n' >> "$TMPM"
+    cat >> "$TMPM" <<'EOF'
 # >>> aahu (Android Auto): /rw_data/aahu/uninstall.sh removes this block
 [ -x /rw_data/aahu/start-aa.sh ] && /rw_data/aahu/start-aa.sh </dev/null >/dev/null 2>&1 &
 # <<< aahu
 EOF
+    [ $? = 0 ] || { rm -f "$TMPM" 2>/dev/null; fail "$M 갱신 실패"; }
   fi
+  if ! sh -n "$TMPM" 2>/dev/null; then
+    rm -f "$TMPM" 2>/dev/null
+    fail "myip.sh 구문 검증 실패 - 원본 $M 유지"
+  fi
+  chmod 755 "$TMPM" 2>/dev/null || { rm -f "$TMPM" 2>/dev/null; fail "$M 갱신 실패"; }
+  mv -f "$TMPM" "$M" || { rm -f "$TMPM" 2>/dev/null; fail "$M 갱신 실패"; }
   say "시작 줄 추가: $M"
 fi
 chmod 755 "$M"

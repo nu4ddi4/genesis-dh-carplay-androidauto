@@ -1,9 +1,9 @@
-a395c6ff569e009f511e8f18eabb2102  install.sh
+071efab636d72115067ba2371aa76eb5  install.sh
 1033956dbc8afd7a9319fcfaceb98716  aahu
 172838afba224971ec850a8fb8696e63  dh-h264dec
 9d825928cced7138eea4e0070655cd5d  libdh-mixwin.so
 5ec8982cd8b176e9fad50a0f38a0651a  run-aahu.sh
-dfdf55a9d2a715a808a5d41f161cc3be  start-aa.sh
+f10dcc8875be17e1c09bc64651184a91  start-aa.sh
 4cf24557a5ef5e930e6a46477c89b2b8  aa-video.sh
 7a34388e6b29cbd6816a54b5d24b4719  aa-voice.sh
 0723c0d5112674622300110885950772  aa-mic.sh
@@ -13,4 +13,4 @@ ba7066e241ee7ce53b882c6a348f1bb5  aa-mix.py
 ba3b1a69fa2c0be01298643681c73a42  uninstall.sh
 d41d8cd98f00b204e9800998ecf8427e  use-usb
 757d32c0aa12d3e16249929d1ff1bd79  aahu.conf.example
-9d440991e96ac8e3ca07459677e2a011  VERSION
+eae942023c3b7f0497cb1b1b48bcf075  VERSION

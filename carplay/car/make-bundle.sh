@@ -10,7 +10,10 @@ strip "$OUT/dhcp"          # drop debug info: the head unit only needs the code
 cp "$HERE/run-dhcp.sh" "$HERE/libdh-mixwin.so" "$OUT/"
 cp "$HERE/start-cp.sh" "$HERE/install.sh" "$HERE/uninstall.sh" "$HERE/cp-video.sh" "$HERE/cp-audio.sh" "$HERE/cp-mic.sh" "$HERE/aa-mix.py" "$HERE/aa-hud.py" "$HERE/dh-ui.py" "$HERE/dhcp.conf.example" "$HERE/README-설치.txt" "$OUT/"
 src_sum=$(cat "$HERE/../src/dhcp.c" | md5sum | cut -c1-8)
-echo "dhcp $(date +%Y-%m-%d) src-$src_sum" > "$OUT/VERSION"
+# VERSION must contain an R<maj>.<min>.<pat> token: start-cp.sh ver_num() parses it (legacy fallback
+# v#.#) to reject downgrades during boot auto-sync. A bare "src-<hash>" string parses to an empty
+# number, which disables auto-sync and lets an older numeric SD bundle look newer. Bump on release.
+echo "dhcp $(date +%Y-%m-%d) ${CP_RELEASE:-R1.1.2} (${CP_LEGACY_VER:-v8.4} src-$src_sum)" > "$OUT/VERSION"
 chmod 755 "$OUT/dhcp" "$OUT/libdh-mixwin.so" "$OUT"/*.sh "$OUT/aa-mix.py" "$OUT/aa-hud.py" "$OUT/dh-ui.py"
 # DOS line endings would break the scripts on the head unit
 if grep -l $'\r' "$OUT"/*.sh "$OUT/aa-mix.py" "$OUT/aa-hud.py" "$OUT/dh-ui.py" "$OUT/dhcp.conf.example"; then echo "CRLF found"; exit 1; fi

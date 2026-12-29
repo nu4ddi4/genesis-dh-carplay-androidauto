@@ -22,6 +22,8 @@ function Get-SnapshotReport([string]$Text) {
     $b4oemOn = $b4oemOff = $b4guardBlocked = $b4guardRetry = $b4hudOn = $b4hudOff = 0
     $b5cfg = 0; $b5tail = 200; $b5on = $b5off = $b5durCnt = 0
     $b5durSum = 0.0; $b5durMax = 0.0; $b5onTs = -1.0
+    $verLines = @()
+    $skipAutoSync = 0
     foreach ($line in ($Text -split '\r?\n')) {
         if ($line.StartsWith('--- ') -or $line.StartsWith('=== ')) {
             $src = switch -Regex ($line) {
@@ -31,10 +33,14 @@ function Get-SnapshotReport([string]$Text) {
                 '^--- /rw_data/aahu/video-mode\.log (?:\(tail \d+\) )?---$' { 'vmd' }
                 '^--- (?:/tmp/aa-voice-err\.log|aa-voice-err \(filtered\)) ---$' { 'voice' }
                 '^--- (?:/tmp/aa-voice-err\.tail|aa-voice-err \(previous rotation\)) ---$' { 'prior' }
+                '^--- version ---$' { 'ver' }
+                '^==> .*video-mode\.log <==$' { 'vmd' }
                 default { '' }
             }
             continue
         }
+        # start-aa/start-cp date-prefixed lines (not [sec]-prefixed): SD auto-sync skipped / VERSION mismatch
+        if ($src -eq 'aa' -and $line -match '(?:start-aa|start-cp): SD bundle .* skipping auto-sync') { $skipAutoSync++ }
         if ($src -eq 'aa' -and $line -match '^\[(\d+\.\d+)\] (.*)$') {
             $aats = [double]$Matches[1]
             $msg = $Matches[2]
@@ -78,6 +84,8 @@ function Get-SnapshotReport([string]$Text) {
             if ($msg -match '^video window disappeared -> holding host for [\d.]+s decoder-recovery grace') { $b1grace++ }
             if ($msg -match '^decoder restart active -> keeping .* session \(extend ') { $b1extend++ }
             if ($msg -match '^deactivate: .* session dropped') { $b1drop++ }
+        } elseif ($src -eq 'ver') {
+            if ($line -match '^(aahu|dhcp|imirror) \S') { $verLines += $line.Trim() }
         } elseif ($src -eq 'vmd') {
             if ($line -match 'native blacklist TTL \(\d+s\) expired -> retrying dh-h264dec') { $b2ttlretry++ }
             if ($line -match 'running legacy SW') { $b2legacy++ }
@@ -115,7 +123,15 @@ function Get-SnapshotReport([string]$Text) {
         if ($b5durCnt -gt 0) { $avg = [math]::Round($b5durSum / $b5durCnt) }
         $cfgTxt = '설정 줄 없음(구버전)'
         if ($b5cfg -gt 0) { $cfgTxt = "테일 ${b5tail}ms" }
-        Format-Result 'B5 믹스 테일' 0 ($b5cfg + $b5on + $b5off) "$cfgTxt / 믹스 ON $b5on OFF $b5off (구간 $b5durCnt 회 평균 ${avg}ms 최대 $([math]::Round($b5durMax))ms)"
+        $b5note = ''
+        if ($b5on -gt $b5off) { $b5note = " / OFF 누락 $($b5on - $b5off)회(믹스 고착 의심)" }
+        Format-Result 'B5 믹스 테일' ($b5on -gt $b5off) ($b5cfg + $b5on + $b5off) "$cfgTxt / 믹스 ON $b5on OFF $b5off (구간 $b5durCnt 회 평균 ${avg}ms 최대 $([math]::Round($b5durMax))ms)$b5note"
+    }
+    if ($verLines.Count -gt 0) {
+        Format-Result 'VERSION' 0 1 ($verLines -join ' | ')
+    }
+    if ($skipAutoSync -gt 0) {
+        "  [WARN] SD 자동 동기화 건너뜀 $skipAutoSync 회 (SD VERSION이 비숫자·더 오래됨이거나 설치본 VERSION이 비숫자 - 위 VERSION 줄 확인)"
     }
 }
 
