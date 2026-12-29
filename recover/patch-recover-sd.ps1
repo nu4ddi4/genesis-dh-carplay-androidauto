@@ -21,6 +21,53 @@ function Get-Md5Lower([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm MD5).Hash.ToLowerInvariant()
 }
 
+function Restore-PendingAppUpgrade([string]$Destination) {
+    $previous = "$Destination.previous"
+    foreach ($path in @($Destination, $previous)) {
+        if ((Test-Path -LiteralPath $path) -and -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "AppUpgrade 경로가 파일이 아닙니다: $path"
+        }
+    }
+    if (Test-Path -LiteralPath $previous -PathType Leaf) {
+        if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+            Remove-Item -LiteralPath $previous -Force
+        } else {
+            Move-Item -LiteralPath $previous -Destination $Destination
+        }
+    }
+}
+
+function Publish-AppUpgrade([string]$Source, [string]$Destination, [string]$ExpectedHash) {
+    Restore-PendingAppUpgrade $Destination
+    $previous = "$Destination.previous"
+    $stage = "$Destination.new-$([Guid]::NewGuid().ToString('N'))"
+    try {
+        Copy-Item -LiteralPath $Source -Destination $stage
+        if ((Get-Md5Lower $stage) -ne $ExpectedHash) { throw "AppUpgrade 복사본 MD5 불일치" }
+        if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+            Move-Item -LiteralPath $Destination -Destination $previous
+        }
+        try {
+            Move-Item -LiteralPath $stage -Destination $Destination
+        } catch {
+            if (Test-Path -LiteralPath $previous -PathType Leaf) {
+                # Do not overwrite a destination created by another process.
+                if (-not (Test-Path -LiteralPath $Destination)) {
+                    Move-Item -LiteralPath $previous -Destination $Destination
+                }
+            }
+            throw
+        }
+        if (Test-Path -LiteralPath $previous -PathType Leaf) {
+            Remove-Item -LiteralPath $previous -Force
+        }
+    } finally {
+        if (Test-Path -LiteralPath $stage -PathType Leaf) {
+            Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Test-IsNaviTarget([string]$Root) {
     return (Test-Path -LiteralPath (Join-Path $Root '.lge.upgrade.xml')) -or
            (Test-Path -LiteralPath (Join-Path $Root 'GENESIS_DH_2014_DIS_Bluelink.ver')) -or
@@ -48,8 +95,8 @@ function Test-DrivePartition([string]$Root) {
         Write-Host "  [OK]   파티션 형식 정상: MBR / Offset=$($part.Offset/1024)KB / MbrType=$($part.MbrType)" -ForegroundColor Green
         return $true
     } catch {
-        Write-Host "  [안내] 파티션 타입(MBR/FAT32) 조회 생략: $($_.Exception.Message)" -ForegroundColor Yellow
-        return $true
+        Write-Host "  [경고] 파티션 형식을 확인하지 못했습니다: $($_.Exception.Message)" -ForegroundColor Yellow
+        return $false
     }
 }
 
@@ -142,38 +189,40 @@ if ((-not $idOk) -or (-not $partOk)) {
     }
 }
 
-$failed = 0
-
-foreach ($d in @('AA_INSTALL', 'CP_INSTALL', 'IM_INSTALL')) {
-    $p = Join-Path $target $d
-    if (Test-Path -LiteralPath $p) {
-        try {
-            Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
-            if (Test-Path -LiteralPath $p) { throw "제거 후에도 남아 있습니다." }
-            Write-Host "  제거됨: $p"
-        } catch {
-            $failed++
-            Write-Host "  [실패] 제거하지 못했습니다: $p ($($_.Exception.Message))" -ForegroundColor Red
-        }
-    }
+try {
+    $lock = [System.IO.File]::Open((Join-Path $target '.dh-sd-write.lock'),
+        'OpenOrCreate', 'ReadWrite', 'None')
+} catch {
+    Write-Host "  [실패] SD 작업 잠금 획득 실패: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-$dst = Join-Path $target 'AppUpgrade'
-$tmp = Join-Path $target '.AppUpgrade.recover.tmp'
 try {
-    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop }
-    Copy-Item -LiteralPath $src -Destination $tmp -Force -ErrorAction Stop
-    if ((Get-Md5Lower $tmp) -ne $srcHash) { throw "복사본 MD5 불일치" }
-    if (Test-IsElf $tmp) { throw "복사본이 ELF로 바뀌었습니다" }
-    if (([System.IO.File]::ReadAllBytes($tmp)) -contains 13) { throw "복사본에 CRLF가 포함됨" }
-    if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force -ErrorAction Stop }
-    Move-Item -LiteralPath $tmp -Destination $dst -ErrorAction Stop
-    if (-not (Test-Path -LiteralPath $dst -PathType Leaf)) { throw "AppUpgrade 파일이 없습니다" }
-    if ((Get-Md5Lower $dst) -ne $srcHash) { throw "AppUpgrade MD5 불일치 ($(Get-Md5Lower $dst) != $srcHash)" }
-    Write-Host "  복사됨: $dst ($srcHash)" -ForegroundColor Green
-} catch {
-    $failed++
-    Write-Host "  [실패] AppUpgrade 복사/검증 실패: $($_.Exception.Message)" -ForegroundColor Red
+    $failed = 0
+    $dst = Join-Path $target 'AppUpgrade'
+    try {
+        Publish-AppUpgrade $src $dst $srcHash
+        Write-Host "  복사됨: $dst ($srcHash)" -ForegroundColor Green
+    } catch {
+        Write-Host "  [실패] AppUpgrade 복사/검증 실패: $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
+    }
+
+    foreach ($d in @('AA_INSTALL', 'CP_INSTALL', 'IM_INSTALL')) {
+        $p = Join-Path $target $d
+        if (Test-Path -LiteralPath $p) {
+            try {
+                Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
+                if (Test-Path -LiteralPath $p) { throw "제거 후에도 남아 있습니다." }
+                Write-Host "  제거됨: $p"
+            } catch {
+                $failed++
+                Write-Host "  [실패] 제거하지 못했습니다: $p ($($_.Exception.Message))" -ForegroundColor Red
+            }
+        }
+    }
+} finally {
+    $lock.Dispose()
 }
 
 Write-Host ""
@@ -193,4 +242,4 @@ Write-Host "1. PC에서 SD카드를 안전하게 제거한 뒤 차량에 꽂으�
 Write-Host "2. 차량 화면에서 [홈] -> [설정] -> [시스템 정보] -> [업데이트] 를 1회 누르세요."
 Write-Host "3. 초록색 'DH FACTORY STOCK RESTORED OK!' 표시 후 재부팅하면"
 Write-Host "   차량 내부 패치와 SD카드 패치 파일/AppUpgrade 까지 모두 제거되어 100% 순정으로 돌아갑니다."
-Write-Host "   (SD 정리가 실패하면 초록 대신 빨간 'STOCK RESTORE PARTIAL - SD CLEANUP FAILED' 배너가 뜹니다)"
+Write-Host "   (차량 내부 또는 SD 정리가 실패하면 빨간 'STOCK RESTORE PARTIAL' 배너가 뜹니다)"

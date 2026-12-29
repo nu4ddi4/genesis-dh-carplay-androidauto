@@ -214,7 +214,7 @@ VIDEO="$D/aa-video.sh"
 APP=${AAHU_APP-DHSwitchHost}
 DOPT=""
 [ -n "$APP" ] && DOPT="-D $APP"
-QUIET=${AAHU_QUIET:--q}
+QUIET=${AAHU_QUIET--q}
 # Disable Linux 2.6.37 USB autosuspend so phone USB link is never suspended mid-session
 for pc in /sys/bus/usb/devices/*/power/control; do [ -w "$pc" ] && echo on > "$pc" 2>/dev/null; done
 for pa in /sys/bus/usb/devices/*/power/autosuspend; do [ -w "$pa" ] && echo -1 > "$pa" 2>/dev/null; done

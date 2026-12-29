@@ -8,6 +8,20 @@
 
 > ✅ **안심하세요**: 사용 중인 내비 SD카드를 포맷하지 않으며, 지도 파일은 전혀 건드리지 않습니다. 원할 때 순정 상태로 되돌릴 수 있습니다. *(SD카드와 차량 내부를 모두 지우는 완전 복원은 차량 `업데이트` 1회가 포함됩니다 — 아래 「원래 순정 상태로 되돌리기」 참고)*
 
+### Windows에서 실차 로그 점검
+
+저장소 압축을 풀고 `sd_patch` 폴더의 도구를 사용하세요. Windows PowerShell 5.1 이상에서 실행하며, 분석은 PC에서 한 번만 수행합니다. 별도 설치나 인터넷 연결은 필요 없습니다.
+
+| 입력 | 실행 방법 | 결과 |
+|---|---|---|
+| 내비 SD카드 | [Collect-Logs.cmd](sd_patch/Collect-Logs.cmd) 더블클릭 | 창에 결과 표시, ZIP에 `diagnostics.txt`와 수집 범위 `coverage.txt` 포함 |
+| 기존 DH 로그 ZIP | [Check-Logs.cmd](sd_patch/Check-Logs.cmd)에 ZIP을 끌어 놓거나 더블클릭 후 선택 | 원본 ZIP을 변경하지 않고 창에 결과 표시 |
+
+- 차량에는 기존 로그 수집만 유지됩니다. SD가 읽기 전용이면 SD 사본이 최신 상태가 아닐 수 있습니다. 수집 시각과 파일명을 먼저 확인하세요.
+- `WARN`은 오류나 불완전한 기록, `SEEN`은 동작 기록, `UNKNOWN`은 판단 근거 부족입니다. AA 연결, 영상, HUD, 안내음, 설치·복구를 해당 파일에서 검사합니다. 이전 로그와 복구 전 사본은 분리하며 합산하지 않습니다.
+- `diag-logs.txt`는 마지막 스냅샷을 분석합니다. 최근 로그 일부에는 이전 연결 기록이 섞일 수 있습니다. 지도 앱별 실제 HUD 방향·거리와 렉시콘 출력 음질은 실차에서 확인하세요.
+- ZIP에는 목적지, 도로명, 곡명, 실행 중인 앱 등 개인 정보가 남을 수 있습니다. 공유 전에 내용을 확인하세요.
+
 > [!TIP]
 > **⏪ 이전 버전으로 되돌리기 / 완전 순정 복원 (`recover`)**
 > * **이전 버전 롤백**: GitHub **[전체 릴리즈 목록](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases)**(예: [`R1.0.1`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.1) · [`R1.0.0`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.0))에서 원하는 버전의 ZIP을 받아 `Patch-SD.cmd` → **`1`** 실행 후, 차량에서 **`업데이트` 1회** 누르면 즉시 해당 버전으로 돌아갑니다.
@@ -128,7 +142,7 @@
 3. SD카드를 안전하게 제거해 차량 내비 슬롯에 꽂고 시동을 켭니다.
 4. 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`** 를 **1회** 누릅니다.
    * 초록색 **`DH FACTORY STOCK RESTORED OK!`** 배너가 뜨면 차량 내부 패치와 SD 패치 파일·`AppUpgrade`까지 모두 제거된 것입니다. 재시동하면 **100% 공장 순정**으로 돌아갑니다. *(복원 직전 로그는 `DH_LOGS\`에 보존)*
-   * SD 정리가 실패하면 초록 대신 빨간 **`STOCK RESTORE PARTIAL - SD CLEANUP FAILED`** 배너가 뜹니다. 이때 차량 내부는 정리된 상태이므로 SD카드의 패치 파일만 PC에서 정리하면 됩니다.
+   * 차량 내부 정리가 실패하면 **`STOCK RESTORE PARTIAL - INTERNAL CLEANUP FAILED`**가 표시되고 복원용 SD의 파일을 보존합니다. 복원용 SD로 업데이트를 다시 실행하세요. **`SD CLEANUP FAILED`**가 표시되면 SD의 쓰기 상태를 확인한 뒤 다시 실행하세요.
 
 > 💡 더 자세한 그림 설명서는 `sd_patch` 폴더 안의 **`설치설명서.html`** 을 더블클릭해 보세요.
 

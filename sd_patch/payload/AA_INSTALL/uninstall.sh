@@ -5,6 +5,25 @@ export PATH=/sbin:/usr/sbin:/bin:/usr/bin:$PATH
 R=${AA_ROOT:-}
 DST=$R/rw_data/aahu
 M=$R/home/meego/myip.sh
+# Refuse ambiguous ranges before any legacy sed/awk remover can truncate myip.sh.
+valid_hooks() {
+  [ ! -L "$1" ] || return 1
+  [ -e "$1" ] || return 0
+  [ -f "$1" ] && awk '
+    /^# (>>>|<<<) (aahu|dhcp|imirror)/ {
+      if ($3 !~ /^(aahu|dhcp|imirror)$/) exit 1
+      if ($2 == ">>>") {
+        if (block != "") exit 1
+        block = $3
+      } else {
+        if (block != $3) exit 1
+        block = ""
+      }
+    }
+    END { if (block != "") exit 1 }
+  ' "$1"
+}
+valid_hooks "$M" || { echo "Unsafe hook markers or unreadable $M" >&2; exit 1; }
 say() { echo "[AA 제거] $*"; }
 [ -n "$R" ] || [ "$(id -u)" = 0 ] || { say "root 로 실행해야 합니다"; exit 1; }
 kill_tree() {
@@ -40,14 +59,14 @@ if [ -z "$R" ]; then
   for pid in $(pidof aahu 2>/dev/null); do kill_tree "$pid"; done
 fi
 if [ -f "$M" ] && grep -q '>>> aahu' "$M"; then
-  sed -i '/^# >>> aahu/,/^# <<< aahu/d' "$M"
+  sed -i '/^# >>> aahu/,/^# <<< aahu/d' "$M" || exit 1
   say "시작 줄 제거: $M"
 fi
 if [ -f "$DST/created-myip" ] && [ "$(grep -cv '^#!/bin/sh$' "$M" 2>/dev/null)" = 0 ]; then
-  rm -f "$M"; say "설치 때 만든 $M 삭제"
+  rm -f "$M" || exit 1; say "설치 때 만든 $M 삭제"
 fi
 case "$DST" in
-  */rw_data/aahu) rm -rf "$DST"; say "삭제: $DST" ;;
+  */rw_data/aahu) rm -rf "$DST" || exit 1; say "삭제: $DST" ;;
 esac
-sync
+sync || exit 1
 say "완료"

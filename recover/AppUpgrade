@@ -11,8 +11,8 @@
 #      /home/meego/myip.sh, cleans patch artifacts (AA_INSTALL, CP_INSTALL, IM_INSTALL, AppUpgrade,
 #      AppUpgrade.stock.bak, cp-appupgrade.log, dh-hwinfo.log, diag-logs.txt) from the SD card, and
 #      returns the vehicle to 100% pure factory stock (DH_LOGS/ and DH_STOCK/ are preserved).
-#      If the SD card cleanup cannot run (e.g. remount rw failed) the finish banner turns RED and says
-#      PARTIAL instead of falsely reporting OK.
+#      If cleanup fails, show a red PARTIAL banner and keep the recovery script when possible
+#      so the update can be retried.
 #
 # Safety:
 #   - NEVER touches signed OEM firmware, stock navigation maps, .ver, or DH_STOCK/.
@@ -47,14 +47,18 @@ log() {
 
 restore_sd_ro() {
   [ "$RESTORE_RO_DONE" = 1 ] && return 0
+  _sync_failed=0
+  sync || _sync_failed=1
+  if [ "$WAS_RO" = 1 ]; then
+    mount -o remount,ro "$SDROOT" 2>/dev/null || return 1
+  fi
   RESTORE_RO_DONE=1
   LOGSD=""
-  sync
-  if [ "$WAS_RO" = 1 ]; then
-    mount -o remount,ro "$SDROOT" 2>/dev/null || true
-  fi
+  [ "$_sync_failed" = 0 ]
 }
-trap 'restore_sd_ro' EXIT INT TERM
+trap 'restore_sd_ro || log "ERROR: could not restore the SD mount state"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [ "$WAS_RO" = 1 ]; then
   mount -o remount,rw "$SDROOT" 2>/dev/null || true
@@ -68,12 +72,19 @@ log "=== Genesis DH Factory Stock Recovery started (SDROOT=$SDROOT WAS_RO=${WAS_
 
 # 1. Preserve any existing diagnostic logs onto SD card BEFORE removing /rw_data patch folders
 if [ -d "$SDROOT/DH_LOGS" ] && [ -w "$SDROOT/DH_LOGS" ]; then
-  for lf in /rw_data/aahu/op-latest.log /rw_data/aahu/op-prev.log \
-            /rw_data/aahu/bus-diag-aahu.log /rw_data/dhcp/bus-diag-dhcp.log \
-            /rw_data/cp-appupgrade.log; do
-    [ -s "$lf" ] && cp "$lf" "$SDROOT/DH_LOGS/$(basename "$lf").pre-recover" 2>/dev/null || true
+  preserve_log() {
+    [ -s "$1" ] || return 0
+    cp "$1" "$SDROOT/DH_LOGS/$2.pre-recover" 2>/dev/null ||
+      log "WARNING: failed to preserve $1"
+  }
+  for lf in /rw_data/aahu/op-latest.log /rw_data/aahu/op-prev.log /rw_data/cp-appupgrade.log; do
+    preserve_log "$lf" "$(basename "$lf")"
   done
-  log "preserved pre-recovery logs to $SDROOT/DH_LOGS/"
+  for app in aahu dhcp; do
+    source_log="/rw_data/$app/bus-diag.log"
+    [ -s "$source_log" ] || source_log="/rw_data/$app/bus-diag-$app.log"
+    preserve_log "$source_log" "bus-diag-$app.log"
+  done
 fi
 
 # 2. Safely kill process tree (Wheezy mawk safe, starttime-checked)
@@ -205,51 +216,89 @@ if [ -s /tmp/dh-navi-throttled ]; then
   rm -f /tmp/dh-navi-throttled
 fi
 
-# 4. Run installed uninstallers (if present) and remove all patch hooks from /home/meego/myip.sh
-CREATED_MYIP=0
-for u in /rw_data/aahu/created-myip /rw_data/dhcp/created-myip /rw_data/imirror/created-myip; do
-  [ -e "$u" ] && CREATED_MYIP=1
-done
-for un in /rw_data/aahu/uninstall.sh /rw_data/dhcp/uninstall.sh /rw_data/imirror/uninstall.sh; do
-  if [ -x "$un" ]; then
-    log "running $un"
-    sh "$un" >> /rw_data/dh-recover.log 2>&1 || true
-  fi
-done
+INTERNAL_CLEAN_FAIL=0
+internal_cleanup_failed() {
+  INTERNAL_CLEAN_FAIL=1
+  log "ERROR: $*"
+}
 
-MYIP=/home/meego/myip.sh
-if [ -f "$MYIP" ]; then
-  TMPM=/tmp/.recover-myip.$$
-  awk '
-    /^# >>> (aahu|dhcp|imirror)/ { skip=1; next }
-    /^# <<< (aahu|dhcp|imirror)/ { skip=0; next }
-    /\/rw_data\/(aahu|dhcp|imirror)\// { next }
-    !skip { print }
-  ' "$MYIP" > "$TMPM" 2>/dev/null
-  if [ -f "$TMPM" ]; then
-    # If we originally created myip.sh and nothing non-comment remains, remove it cleanly
-    NON_EMPTY=$(grep -vE '^[[:space:]]*(#.*)?$' "$TMPM" 2>/dev/null || true)
-    if [ "$CREATED_MYIP" = 1 ] && [ -z "$NON_EMPTY" ]; then
-      rm -f "$MYIP" "$TMPM" 2>/dev/null || true
-      log "removed created $MYIP"
+# 4. Run installed uninstallers (if present) and remove all patch hooks from /home/meego/myip.sh
+# Refuse ambiguous ranges before any legacy sed/awk remover can truncate myip.sh.
+valid_hooks() {
+  [ ! -L "$1" ] || return 1
+  [ -e "$1" ] || return 0
+  [ -f "$1" ] && awk '
+    /^# (>>>|<<<) (aahu|dhcp|imirror)/ {
+      if ($3 !~ /^(aahu|dhcp|imirror)$/) exit 1
+      if ($2 == ">>>") {
+        if (block != "") exit 1
+        block = $3
+      } else {
+        if (block != $3) exit 1
+        block = ""
+      }
+    }
+    END { if (block != "") exit 1 }
+  ' "$1"
+}
+cleanup_internal() {
+  MYIP=/home/meego/myip.sh
+  if ! valid_hooks "$MYIP"; then
+    internal_cleanup_failed "unsafe hook markers or unreadable $MYIP; kept patch files"
+    return 1
+  fi
+  CREATED_MYIP=0
+  for u in /rw_data/aahu/created-myip /rw_data/dhcp/created-myip /rw_data/imirror/created-myip; do
+    [ -e "$u" ] && CREATED_MYIP=1
+  done
+  for un in /rw_data/aahu/uninstall.sh /rw_data/dhcp/uninstall.sh /rw_data/imirror/uninstall.sh; do
+    if [ -x "$un" ]; then
+      log "running $un"
+      sh "$un" >> /rw_data/dh-recover.log 2>&1 || true
+    fi
+  done
+
+  if [ -f "$MYIP" ]; then
+    if TMPM=$(mktemp "${MYIP}.recover.XXXXXX") && awk '
+      /^# >>> (aahu|dhcp|imirror)/ { skip=1; next }
+      /^# <<< (aahu|dhcp|imirror)/ { skip=0; next }
+      /\/rw_data\/(aahu|dhcp|imirror)\// { next }
+      !skip { print }
+    ' "$MYIP" > "$TMPM" 2>/dev/null; then
+      # Only grep status 1 confirms that no executable lines remain.
+      content=0
+      grep -qvE '^[[:space:]]*(#.*)?$' "$TMPM" || content=$?
+      if [ "$content" -gt 1 ]; then
+        internal_cleanup_failed "could not inspect $TMPM"
+      elif [ "$CREATED_MYIP" = 1 ] && [ "$content" = 1 ]; then
+        rm -f "$MYIP" 2>/dev/null || internal_cleanup_failed "could not remove $MYIP"
+      elif ! chmod 755 "$TMPM" || ! mv -f "$TMPM" "$MYIP"; then
+        internal_cleanup_failed "could not replace $MYIP"
+      fi
     else
-      mv -f "$TMPM" "$MYIP" 2>/dev/null || true
-      chmod 755 "$MYIP" 2>/dev/null || true
-      log "cleaned patch blocks from $MYIP"
+      internal_cleanup_failed "could not prepare cleaned $MYIP"
+    fi
+    [ -z "$TMPM" ] || rm -f "$TMPM" 2>/dev/null
+  fi
+
+  [ "$INTERNAL_CLEAN_FAIL" = 0 ] || return 1
+
+  # 5. Remove persistent patch files and temporary runtime artifacts.
+  rm -rf /rw_data/aahu /rw_data/dhcp /rw_data/imirror 2>/dev/null ||
+    internal_cleanup_failed "could not remove patch directories from /rw_data"
+  rm -f /rw_data/cp-appupgrade.log /rw_data/cp-appupgrade.log.old 2>/dev/null ||
+    internal_cleanup_failed "could not remove patch logs from /rw_data"
+  if [ -f /dev/.udev/rules.d/10-dh-imirror-noipod.rules ]; then
+    if rm -f /dev/.udev/rules.d/10-dh-imirror-noipod.rules 2>/dev/null; then
+      command -v udevadm >/dev/null 2>&1 && udevadm control --reload-rules 2>/dev/null || true
+    else
+      internal_cleanup_failed "could not remove the iMirror udev rule"
     fi
   fi
-fi
-
-# 5. Remove all /rw_data patch directories, udev rules, and /tmp runtime artifacts
-rm -rf /rw_data/aahu /rw_data/dhcp /rw_data/imirror 2>/dev/null || true
-rm -f /rw_data/cp-appupgrade.log /rw_data/cp-appupgrade.log.old 2>/dev/null || true
-if [ -f /dev/.udev/rules.d/10-dh-imirror-noipod.rules ]; then
-  rm -f /dev/.udev/rules.d/10-dh-imirror-noipod.rules 2>/dev/null || true
-  command -v udevadm >/dev/null 2>&1 && udevadm control --reload-rules 2>/dev/null || true
-fi
-rm -f /tmp/aa-* /tmp/aa.fifo /tmp/aahu* /tmp/cp-* /tmp/cp.fifo /tmp/dhcp* \
-      /tmp/im-* /tmp/im.fifo /tmp/imirror* /tmp/dh-* 2>/dev/null || true
-log "removed /rw_data/{aahu,dhcp,imirror} and runtime /tmp files"
+  rm -f /tmp/aa-* /tmp/aa.fifo /tmp/aahu* /tmp/cp-* /tmp/cp.fifo /tmp/dhcp* \
+        /tmp/im-* /tmp/im.fifo /tmp/imirror* /tmp/dh-* 2>/dev/null || true
+}
+cleanup_internal
 
 # 6. Clean patch artifacts from SD card (NEVER touch stock maps, Bin, Data, .ver, DH_LOGS, DH_STOCK!)
 #    Track success: if the SD could not be written/cleaned, do NOT show a false green OK banner.
@@ -267,8 +316,10 @@ sd_artifact() {
     log "removed SD patch artifact: $_p"
   fi
 }
-if [ -d "$SDROOT" ] && [ -w "$SDROOT" ]; then
-  for pf in AA_INSTALL CP_INSTALL IM_INSTALL AppUpgrade AppUpgrade.stock.bak cp-appupgrade.log dh-hwinfo.log diag-logs.txt diag-logs.txt.old; do
+if [ "$INTERNAL_CLEAN_FAIL" = 1 ]; then
+  log "kept the recovery SD contents so internal cleanup can be retried"
+elif [ -d "$SDROOT" ] && [ -w "$SDROOT" ]; then
+  for pf in AA_INSTALL CP_INSTALL IM_INSTALL AppUpgrade.stock.bak .dh-sd-write.lock cp-appupgrade.log dh-hwinfo.log diag-logs.txt diag-logs.txt.old; do
     sd_artifact "$pf"
   done
 else
@@ -277,14 +328,16 @@ else
   log "ERROR: SD root not writable - SD patch artifacts were NOT removed"
 fi
 
-# 7. Complete stock UIStateManager upgrade_pass handshake so the HU finishes cleanly
-rm -f /rw_data/home/meego/upgrade_fail 2>/dev/null || true
-if touch /rw_data/home/meego/upgrade_pass 2>/dev/null; then
-  chown 500:500 /rw_data/home/meego/upgrade_pass 2>/dev/null || true
-  chmod 666 /rw_data/home/meego/upgrade_pass 2>/dev/null || true
-fi
+# 7. Report the result to the stock UIStateManager.
+report_upgrade_result() {
+  _status="/rw_data/home/meego/$1"
+  rm -f "/rw_data/home/meego/$2" 2>/dev/null || return 1
+  touch "$_status" 2>/dev/null &&
+    chown 500:500 "$_status" 2>/dev/null &&
+    chmod 666 "$_status" 2>/dev/null
+}
 
-# 8. Show completion banner on X11 (AppCamera-safe): green OK only when SD cleanup also succeeded, red PARTIAL otherwise
+# 8. Show the result on X11 without covering the rear camera.
 show_banner() {
   [ -x /usr/bin/python ] || return 0
   B_OK="$1"; B_L1="$2"; B_L2="$3"
@@ -399,15 +452,64 @@ except Exception:
 PYEOF
 }
 
-if [ "$SD_CLEAN_FAIL" = 0 ]; then
-  log "=== Factory Stock Recovery COMPLETE - rebooting returns to 100% stock ==="
-  restore_sd_ro
-  rm -f /rw_data/dh-recover.log /rw_data/dh-recover.log.old 2>/dev/null || true
-  show_banner 1 "DH FACTORY STOCK RESTORED OK!" "All AA/CarPlay patch files removed. Please reboot."
-else
-  log "=== Factory Stock Recovery PARTIAL - vehicle clean, SD cleanup FAILED (${SD_CLEAN_WHY:-unknown}) ==="
-  restore_sd_ro
-  rm -f /rw_data/dh-recover.log /rw_data/dh-recover.log.old 2>/dev/null || true
-  show_banner 0 "STOCK RESTORE PARTIAL - SD CLEANUP FAILED" "Vehicle is stock. Remove SD patch files on PC."
+RECOVERY_COPY=""
+restore_recovery_entry() {
+  [ -n "$RECOVERY_COPY" ] && [ ! -e "$SDROOT/AppUpgrade" ] || return 0
+  if [ "$WAS_RO" = 1 ] && [ "$RESTORE_RO_DONE" = 1 ]; then
+    mount -o remount,rw "$SDROOT" 2>/dev/null || return 1
+    RESTORE_RO_DONE=0
+  fi
+  cp -p "$RECOVERY_COPY" "$SDROOT/.AppUpgrade.recover.tmp" &&
+    mv -f "$SDROOT/.AppUpgrade.recover.tmp" "$SDROOT/AppUpgrade"
+}
+
+cleanup_recovery() {
+  _exit_status=$?
+  if [ "$_exit_status" != 0 ]; then
+    restore_recovery_entry || log "ERROR: could not put AppUpgrade back on the SD; prepare the recovery SD again"
+  fi
+  [ -z "$RECOVERY_COPY" ] || rm -f "$RECOVERY_COPY"
+  restore_sd_ro || log "ERROR: could not restore the SD mount state"
+}
+
+fail_recovery() {
+  report_upgrade_result upgrade_fail upgrade_pass || log "ERROR: could not report the failed upgrade"
+  restore_recovery_entry || log "ERROR: could not put AppUpgrade back on the SD; prepare the recovery SD again"
+  if [ "$RESTORE_RO_DONE" = 0 ] && [ -d "$SDROOT/DH_LOGS" ] && [ -w "$SDROOT/DH_LOGS" ]; then
+    LOGSD="$SDROOT/DH_LOGS/dh-recover.log"
+  fi
+  log "=== Factory Stock Recovery PARTIAL - $1 ==="
+  restore_sd_ro || log "ERROR: could not restore the SD mount state"
+  show_banner 0 "STOCK RESTORE PARTIAL - $1" "$2"
+  exit 1
+}
+
+if [ "$INTERNAL_CLEAN_FAIL" = 1 ]; then
+  fail_recovery "INTERNAL CLEANUP FAILED" "Keep the recovery SD and retry Update."
 fi
+if [ "$SD_CLEAN_FAIL" = 1 ]; then
+  log "SD cleanup failed: $SD_CLEAN_WHY"
+  fail_recovery "SD CLEANUP FAILED" "Check the SD card and retry Update."
+fi
+
+# Keep a local copy until cleanup, mount restoration and result reporting all succeed.
+trap 'cleanup_recovery' EXIT
+if ! RECOVERY_COPY=$(mktemp /tmp/.dh-recovery-entry.XXXXXX) ||
+   ! cp -p "$SDROOT/AppUpgrade" "$RECOVERY_COPY"; then
+  fail_recovery "RECOVERY BACKUP FAILED" "Keep the recovery SD and retry Update."
+fi
+sd_artifact AppUpgrade
+if [ "$SD_CLEAN_FAIL" = 1 ]; then
+  fail_recovery "SD CLEANUP FAILED" "Check the SD card and retry Update."
+fi
+if ! restore_sd_ro; then
+  fail_recovery "SD REMOUNT FAILED" "Check the SD mount before retrying."
+fi
+if ! report_upgrade_result upgrade_pass upgrade_fail; then
+  fail_recovery "STATUS WRITE FAILED" "Check recovery logs before retrying."
+fi
+
+log "=== Factory Stock Recovery COMPLETE - rebooting returns to stock ==="
+rm -f /rw_data/dh-recover.log /rw_data/dh-recover.log.old 2>/dev/null || true
+show_banner 1 "DH FACTORY STOCK RESTORED OK!" "All AA/CarPlay patch files removed. Please reboot."
 exit 0

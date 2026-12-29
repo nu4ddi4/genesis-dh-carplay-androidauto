@@ -38,14 +38,15 @@ function Find-NaviSD {
 
 $sdRoot = ""
 if ($Target) {
-    $t = $Target.Trim().TrimEnd('\', ':') + ":\"
-    if (-not (Test-Path $t)) {
+    $t = $Target.Trim()
+    if ($t -match '^[a-z]:?$') { $t = $t.TrimEnd(':') + ":\" }
+    if (-not (Test-Path -LiteralPath $t -PathType Container)) {
         Write-Host "  [오류] 지정한 드라이브($t)를 찾을 수 없습니다." -ForegroundColor Red
         exit 1
     }
-    $sdRoot = $t
+    $sdRoot = (Get-Item -LiteralPath $t).FullName
 } else {
-    $cands = Find-NaviSD
+    $cands = @(Find-NaviSD)
     if ($cands.Count -eq 0) {
         Write-Host "  [오류] 내비게이션 SD카드를 찾지 못했습니다." -ForegroundColor Red
         Write-Host "  SD카드를 PC에 꽂은 뒤 다시 실행해 주세요." -ForegroundColor Yellow
@@ -71,7 +72,7 @@ if ($Target) {
 Write-Host "  [확인] 내비 SD카드 감지: $sdRoot" -ForegroundColor Green
 
 $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-$stage = Join-Path $env:TEMP ("DH_Logs_" + $stamp)
+$stage = Join-Path $env:TEMP ("DH_Logs_" + [guid]::NewGuid().ToString("N"))
 
 # 동적 바탕화면 경로 조회 (OneDrive 리디렉션 / D: 이동 / 한글 계정 모두 자동 대응; 쓰기 불가 시 현재 폴더로 폴백)
 $outDir = ""
@@ -96,6 +97,12 @@ $zipPath = Join-Path $outDir ("DH_Logs_" + $stamp + ".zip")
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
 $candidates = @(
+    "DH_LOGS\dh-recover.log",
+    "DH_LOGS\op-latest.log.pre-recover",
+    "DH_LOGS\op-prev.log.pre-recover",
+    "DH_LOGS\bus-diag-aahu.log.pre-recover",
+    "DH_LOGS\bus-diag-dhcp.log.pre-recover",
+    "DH_LOGS\cp-appupgrade.log.pre-recover",
     "DH_LOGS\boot-snapshot.log",
     "DH_LOGS\op-latest.log",
     "DH_LOGS\op-prev.log",
@@ -104,19 +111,46 @@ $candidates = @(
     "cp-appupgrade.log",
     "dh-hwinfo.log",
     "diag-logs.txt",
+    "diag-logs.txt.old",
     "AA_INSTALL\VERSION",
     "CP_INSTALL\VERSION",
-    "IM_INSTALL\VERSION"
+    "IM_INSTALL\VERSION",
+    "GENESIS_DH_2014_DIS_Bluelink.ver"
 )
 
 $copied = 0
+$logCount = 0
+$coverage = @("SD timestamps do not establish session time. Snapshots may overlap. Check the snapshot headers.",
+              "OK = file copied, not a health verdict. Last snapshot per file. Missing optional files are expected.",
+              "Status | SD path | SD modified UTC | AA sections with data")
+$headers = [ordered]@{
+    'AA' = '/rw_data/aahu/aahu[.]log'
+    'HUD' = '/rw_data/aahu/hud[.]log'
+    'UI' = '/rw_data/aahu/dh-ui[.]log'
+    'VIDEO' = '/rw_data/aahu/video-mode[.]log'
+    'MIC' = '(?:/rw_data/aahu/)?mic-diag[.]log'
+    'MIC-ERR' = '(?:/tmp/aa-mic-err[.]log|aa-mic-err)'
+    'VOICE-ERR' = '(?:/tmp/aa-voice-err[.]log|aa-voice-err [(]filtered[)])'
+    'VOICE-PREV' = '(?:/tmp/aa-voice-err[.]tail|aa-voice-err [(]previous rotation[)])'
+}
 foreach ($rel in $candidates) {
     $src = Join-Path $sdRoot $rel
-    if (Test-Path $src) {
+    if (Test-Path -LiteralPath $src -PathType Leaf) {
         $safeName = $rel -replace '\\', '_'
         $dst = Join-Path $stage $safeName
         try {
-            $raw = [System.IO.File]::ReadAllText($src, [System.Text.Encoding]::UTF8)
+            $metadata = $rel -match '(VERSION|[.]ver)$'
+            if ($rel -like '*.ver') {
+                $raw = [string](Get-Content -LiteralPath $src -TotalCount 1)
+                $dst = Join-Path $stage 'navi_version.txt'
+            } else {
+                $raw = [System.IO.File]::ReadAllText($src, [System.Text.Encoding]::UTF8)
+            }
+            if ([string]::IsNullOrWhiteSpace($raw)) {
+                $coverage += "EMPTY | $rel"
+                continue
+            }
+            $modified = (Get-Item -LiteralPath $src).LastWriteTimeUtc.ToString('u')
             # 개인정보 보호(자동 마스킹): 시리얼번호 / 블루투스·MAC 주소 / IPv4 / 이메일 / 휴대폰 번호 / 토큰·비밀값
             # 주의: 자동 마스킹은 완전하지 않습니다. 목적지·도로명·곡명 메타데이터, myip.sh 내용, ps 목록 등은 남습니다.
             $raw = [regex]::Replace($raw, '(?im)(SerialNumber:\s*)([A-Za-z0-9_-]{5,})', '${1}[REDACTED]')
@@ -127,41 +161,62 @@ foreach ($rel in $candidates) {
             $raw = [regex]::Replace($raw, '(?<![0-9])01[016789][-\s.]?[0-9]{3,4}[-\s.]?[0-9]{4}(?![0-9])', '[REDACTED-PHONE]')
             $raw = [regex]::Replace($raw, '(?im)(\b(?:token|secret|password|passwd|passcode|apikey|api_key|authorization|bearer|cookie)\b\s*[:=]\s*["'']?(?:bearer\s+)?)([A-Za-z0-9._~+/=-]{6,})', '${1}[REDACTED]')
             [System.IO.File]::WriteAllText($dst, $raw, (New-Object System.Text.UTF8Encoding($false)))
-            $sz = (Get-Item $dst).Length
+            $sz = (Get-Item -LiteralPath $dst).Length
             Write-Host ("  [수집] {0} ({1:N0} bytes)" -f $rel, $sz) -ForegroundColor Gray
             $copied++
+            if (-not $metadata) { $logCount++ }
+            $sections = @()
+            $snapshot = $raw
+            if ($rel -like 'diag-logs.txt*') {
+                # AppUpgrade appends; never attribute a previous snapshot to the last one.
+                $marker = [regex]::Match($raw, '(?m)^=== snapshot .*? ===\r?$', 'RightToLeft')
+                if ($marker.Success) { $snapshot = $raw.Substring($marker.Index) }
+            }
+            foreach ($name in $headers.Keys) {
+                $pattern = '(?m)^--- ' + $headers[$name] + '(?: [(](?:tail [0-9]+|filtered)[)])? ---\r?\n(?!--- |=== )[^\r\n]+'
+                if ($snapshot -match $pattern) { $sections += $name }
+            }
+            $coverage += "OK | $rel | $modified | $($sections -join ', ')"
         } catch {
+            $coverage += "ERROR | $rel"
             Write-Host ("  [건너뜀] {0}: {1}" -f $rel, $_.Exception.Message) -ForegroundColor Yellow
         }
+    } else {
+        $coverage += "MISSING | $rel"
     }
 }
 
-# 순정 내비 버전 파일 첫 줄만 참고용으로 저장
-$verFile = Join-Path $sdRoot "GENESIS_DH_2014_DIS_Bluelink.ver"
-if (Test-Path $verFile) {
-    try {
-        $firstLine = (Get-Content -Path $verFile -TotalCount 1 -ErrorAction SilentlyContinue)
-        if ($firstLine) {
-            [System.IO.File]::WriteAllText((Join-Path $stage "navi_version.txt"), "$firstLine`n", (New-Object System.Text.UTF8Encoding($false)))
-        }
-    } catch {}
-}
-
-if ($copied -eq 0) {
-    Remove-Item -Path $stage -Recurse -Force -ErrorAction SilentlyContinue
+if ($logCount -eq 0) {
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host ""
     Write-Host "  [안내] SD카드에 수집할 차량 로그가 아직 없습니다." -ForegroundColor Yellow
     Write-Host "  차량에 SD카드를 꽂아 한 번 주행(또는 업데이트)한 뒤 다시 실행해 주세요." -ForegroundColor Yellow
     exit 1
 }
 
-if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipPath -Force
-Remove-Item -Path $stage -Recurse -Force -ErrorAction SilentlyContinue
+# Preserve the collected ZIP even if the optional analyzer is missing or fails.
+try {
+    $report = & (Join-Path $PSScriptRoot 'check-logs.ps1') -Stage $stage
+    $report | Set-Content -LiteralPath (Join-Path $stage 'diagnostics.txt') -Encoding UTF8
+    $report | ForEach-Object { Write-Host $_ }
+} catch {
+    Write-Warning "자동 분석 실패. 수집한 로그는 보존합니다. $($_.Exception.Message)"
+}
+$coverage | Set-Content -LiteralPath (Join-Path $stage 'coverage.txt') -Encoding UTF8
+if (Test-Path -LiteralPath $zipPath) {
+    $zipPath = Join-Path $outDir ("DH_Logs_" + $stamp + "_" + [guid]::NewGuid().ToString("N") + ".zip")
+}
+try {
+    $files = @(Get-ChildItem -LiteralPath $stage -File | ForEach-Object { $_.FullName })
+    Compress-Archive -LiteralPath $files -DestinationPath $zipPath
+} finally {
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green
-Write-Host "  로그 수집 완료! (총 $copied 개 파일, 시리얼·MAC·IP·이메일·전화·토큰 자동 가림)" -ForegroundColor Green
+Write-Host "  로그 수집 완료! (로그 $logCount 개, 버전 포함 $copied 개 파일, 시리얼·MAC·IP·이메일·전화·토큰 자동 가림)" -ForegroundColor Green
+Write-Host "  ZIP의 coverage.txt에서 파일별 수집 상태와 마지막 스냅샷의 AA 로그 범위를 확인하세요."
 Write-Host "  저장 위치: $zipPath" -ForegroundColor White
 Write-Host "============================================================" -ForegroundColor Green
 Write-Host ""

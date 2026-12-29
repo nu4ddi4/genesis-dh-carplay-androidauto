@@ -22,10 +22,10 @@
      (SD: AA_INSTALL, CP_INSTALL, IM_INSTALL, AppUpgrade, AppUpgrade.stock.bak,
       cp-appupgrade.log, dh-hwinfo.log, diag-logs.txt·.old / 내부: /rw_data/{aahu,dhcp,imirror},
       cp-appupgrade.log, dh-recover.log, myip.sh 훅)
-   - SD카드가 쓰기 불가(remount rw 실패 등)라 SD 정리가 건너뛰어지면 초록 대신
-     빨간 "STOCK RESTORE PARTIAL - SD CLEANUP FAILED" 배너가 뜹니다.
-     이때 차량 내부는 이미 순정으로 정리된 상태이므로, SD카드의 패치 파일만 PC에서 정리하세요.
-   - 시동을 껐다 켜면 100% 순정 상태로 돌아옵니다.
+   - 차량 내부 정리가 실패하면 "STOCK RESTORE PARTIAL - INTERNAL CLEANUP FAILED"가 표시됩니다.
+     복원용 SD 파일을 보존하므로 같은 카드로 업데이트를 다시 실행할 수 있습니다.
+   - "STOCK RESTORE PARTIAL - SD CLEANUP FAILED"가 표시되면 SD 쓰기 상태를 확인한 뒤 다시 실행하세요.
+   - 초록색 완료 배너가 표시된 뒤 재부팅하면 순정 상태로 돌아옵니다.
 
 ※ 참고:
 - 순정 지도 파일, 시스템 펌웨어, DH_LOGS, DH_STOCK 백업은 절대 건드리지 않습니다.

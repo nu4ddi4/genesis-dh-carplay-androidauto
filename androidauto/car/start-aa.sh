@@ -25,8 +25,8 @@ APID=""
 mono_sec() { cut -d. -f1 /proc/uptime 2>/dev/null || date +%s; }
 cap_voice_err() {
   if [ -f /tmp/aa-voice-err.log ] && [ "$(wc -c < /tmp/aa-voice-err.log 2>/dev/null)" -gt 32768 ]; then
-    tail -n 40 /tmp/aa-voice-err.log > /tmp/aa-voice-err.tail 2>/dev/null || true
-    cp /dev/null /tmp/aa-voice-err.log 2>/dev/null || true
+    tail -n 40 /tmp/aa-voice-err.log > /tmp/aa-voice-err.tail 2>/dev/null &&
+      cp /dev/null /tmp/aa-voice-err.log 2>/dev/null || true
   fi
 }
 restore_navi_nice() {
@@ -249,18 +249,25 @@ export_boot_logs_once() {
   [ -e "$D/disable-boot-log" ] || [ -e /navi/AA_INSTALL/disable-boot-log ] && return 0
   { [ -e "$D/boot-log-copy" ] || [ -e /navi/AA_INSTALL/boot-log-copy ]; } || return 0
   grep -q ' /navi ' /proc/mounts 2>/dev/null || return 0
-  : > /tmp/aa-boot-log-exported 2>/dev/null || true
   (
     WAS_RO=$(awk '$2=="/navi" && $4 ~ /^ro(,|$)/{print 1; exit}' /proc/mounts 2>/dev/null)
+    RESTORE_RO_DONE=0
     restore_ro() {
-      sync 2>/dev/null || true
-      [ "$WAS_RO" = 1 ] && mount -o remount,ro /navi 2>/dev/null || true
+      [ "$RESTORE_RO_DONE" = 1 ] && return 0
+      sync 2>/dev/null || return 1
+      if [ "$WAS_RO" = 1 ] && ! mount -o remount,ro /navi 2>/dev/null; then
+        echo "$(date) start-aa: could not restore /navi to read-only" >> "$LOG"
+        return 1
+      fi
+      RESTORE_RO_DONE=1
     }
-    trap 'restore_ro' EXIT INT TERM
+    trap 'restore_ro' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     if [ ! -w /navi ]; then
-      mount -o remount,rw /navi 2>/dev/null || exit 0
+      mount -o remount,rw /navi 2>/dev/null || exit 1
     fi
-    [ -w /navi ] && mkdir -p /navi/DH_LOGS 2>/dev/null || exit 0
+    [ -w /navi ] && mkdir -p /navi/DH_LOGS 2>/dev/null || exit 1
     for f in /rw_data/aahu/op-latest.log /rw_data/aahu/op-prev.log; do
       if [ -f "$f" ]; then
         bn=$(basename "$f")
@@ -281,8 +288,10 @@ export_boot_logs_once() {
         echo "--- $tf (tail 100) ---"
         tail -n 100 "$tf" 2>/dev/null
       done
-    } > /navi/DH_LOGS/boot-snapshot.tmp 2>/dev/null && mv -f /navi/DH_LOGS/boot-snapshot.tmp /navi/DH_LOGS/boot-snapshot.log 2>/dev/null || true
-  ) </dev/null >/dev/null 2>&1
+    } > /navi/DH_LOGS/boot-snapshot.tmp 2>/dev/null && mv -f /navi/DH_LOGS/boot-snapshot.tmp /navi/DH_LOGS/boot-snapshot.log 2>/dev/null || exit 1
+    restore_ro || exit 1
+    : > /tmp/aa-boot-log-exported
+  ) </dev/null >/dev/null 2>&1 || echo "$(date) start-aa: boot log export incomplete" >> "$LOG"
 }
 export_boot_logs_once
 # Optional one-shot Phase-1 READ-ONLY HUD diagnostic capture (only runs if /navi/HUD_CAPTURE/ARMED exists)
@@ -302,7 +311,7 @@ dump_oplog() {
   fi
   (
     nice -n 19 sh -c '
-      SIG=$(wc -c /rw_data/aahu/bus-diag.log /rw_data/dhcp/bus-diag.log /rw_data/aahu/aahu.log /rw_data/aahu/dh-ui.log /rw_data/aahu/hud.log /rw_data/aahu/video-mode.log /rw_data/aahu/mic-diag.log /rw_data/dhcp/dhcp.log /rw_data/dhcp/hud.log /rw_data/dhcp/dh-ui.log /rw_data/dhcp/video-mode.log /rw_data/dhcp/mic-diag.log /rw_data/imirror/imirror.log /rw_data/imirror/im-ui.log /rw_data/imirror/video-mode.log /tmp/im-status.txt 2>/dev/null | tr "\n" " ")
+      SIG=$(wc -c /rw_data/aahu/bus-diag.log /rw_data/dhcp/bus-diag.log /rw_data/aahu/aahu.log /rw_data/aahu/dh-ui.log /rw_data/aahu/hud.log /rw_data/aahu/video-mode.log /rw_data/aahu/mic-diag.log /rw_data/dhcp/dhcp.log /rw_data/dhcp/hud.log /rw_data/dhcp/dh-ui.log /rw_data/dhcp/video-mode.log /rw_data/dhcp/mic-diag.log /rw_data/imirror/imirror.log /rw_data/imirror/im-ui.log /rw_data/imirror/video-mode.log /tmp/im-status.txt /tmp/aa-mic-err.log /tmp/aa-voice-err.log /tmp/aa-voice-err.tail 2>/dev/null | tr "\n" " ")
       LAST=$(cat /tmp/aa-oplog.sig 2>/dev/null || true)
       LAST_SD=$(cat /tmp/aa-oplog-sd.sig 2>/dev/null || true)
       # SAFETY: NEVER force-remount /navi RW while driving (protects OEM map SD from ignition-off FAT corruption!).
@@ -380,6 +389,10 @@ dump_oplog() {
         if [ -f /tmp/cp-mic-err.log ]; then
           echo "--- cp-mic-err (filtered) ---"
           tail -n 40 /tmp/cp-mic-err.log 2>/dev/null
+        fi
+        if [ -s /tmp/aa-voice-err.tail ]; then
+          echo "--- aa-voice-err (previous rotation) ---"
+          tail -n 40 /tmp/aa-voice-err.tail 2>/dev/null
         fi
         if [ -f /tmp/aa-voice-err.log ]; then
           echo "--- aa-voice-err (filtered) ---"

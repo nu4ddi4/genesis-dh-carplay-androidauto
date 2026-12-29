@@ -187,7 +187,7 @@ expect(2, 0x8003, 'sensor event driving status')
 # 5. video
 send_msg(3, 0x8000, pb_int(1, 0))
 r = pb_parse(expect(3, 0x8003, 'video setup response'))
-assert r[:2] == [(1, 2), (2, 1)], r
+assert r[:2] == [(1, 2), (2, 3)], r  # video max_unacked
 expect(3, 0x8008, 'video focus indication')
 send_msg(3, 0x8001, pb_int(1, 7) + pb_int(2, 0))
 data = open(VIDEO, 'rb').read()
@@ -239,6 +239,8 @@ for prompt in range(2):
         send_msg(5, 0x0000 if k == 0 else 0x0001, (struct.pack('>Q', 0) if k == 0 else b'') + bytes([prompt + 1]) * 3200)
         assert pb_parse(expect(5, 0x8004, 'speech pcm acked')) == [(1, 10 + prompt), (2, 1)]
     send_msg(5, 0x8002, b'')
+    # Allow the asynchronous sink to drain the prompt and release the mix.
+    time.sleep(1.3)
 print('ok   guidance voice: 2 prompts x 9600 bytes')
 # 7. control odds and ends
 send_msg(0, 0x12, pb_int(1, 1)); assert pb_parse(expect(0, 0x13, 'audio focus')) == [(1, 1)]

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Loopback test: aahu (host build) against fakephone.py over TCP.
-# Checks protocol steps and that the H.264 that reaches the video sink is byte-identical.
+# Checks protocol steps and that the decoded video frames are identical.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 AA=$HOME/.cache/dh-lab/aa
@@ -29,25 +29,48 @@ AUD=(); [ "${AAHU_AUDIO:-}" = 1 ] && AUD=(-a -A "cat > $W/got.pcm")
 timeout 30 "${HUBIN[@]}" -1 -t 127.0.0.1:$PORT -V "cat > $W/got.h264" "${AUD[@]}" \
   -S "cat >> $W/got-speech.pcm" -M "cat >> $W/mix.log" > hu.log 2>&1
 HU=$?
-wait $PH; P=$?
+if [ "$HU" -ne 0 ]; then kill "$PH" 2>/dev/null || true; fi
+wait "$PH"; P=$?
 cat phone.log
 echo "--- head unit log (tail)"; tail -8 hu.log
 echo "--- aahu exit $HU, fakephone exit $P"
-# 40 KB extra NAL sent after the file
-want=$(( $(stat -c %s test.h264) + 4 + 1 + 40000 ))
-got=$(stat -c %s got.h264 2>/dev/null || echo 0)
-if cmp -n $(stat -c %s test.h264) test.h264 got.h264 && [ "$got" = "$want" ]; then echo "video sink: identical ($got bytes)"; else echo "video sink: MISMATCH got $got want $want"; exit 1; fi
+# The receiver may insert AUD and replay parameter sets. Compare decoded pixels,
+# keeping the synthetic fragmentation probe out of the decoder.
+"$AA/venv/bin/python" - "$HOME/.cache/dh-lab/ffmpeg" <<'PYTEST' || exit 1
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+def decode(data):
+    result = subprocess.run(
+        [sys.argv[1], '-v', 'error', '-xerror', '-f', 'h264', '-i', '-',
+         '-map', '0:v', '-f', 'framemd5', '-'],
+        input=data, stdout=subprocess.PIPE, check=True)
+    return [line.split(b',')[-1] for line in result.stdout.splitlines() if line.startswith(b'0,')]
+
+probe = b'\x00\x00\x00\x01\x65' + b'\x88' * 40000
+video = Path('got.h264').read_bytes()
+if not video.endswith(probe):
+    sys.exit('fragmented video payload mismatch')
+expected = decode(Path('test.h264').read_bytes())
+if len(expected) < 60 or decode(video[:-len(probe)]) != expected:
+    sys.exit('decoded frame count or pixels differ')
+print('identical decoded frames:', len(expected))
+
+# Match every PCM byte in order, allowing only complete 16-bit silence samples
+# around each prompt while the mixer opens and drains.
+silence = b'(?:\x00\x00)*'
+speech = Path('got-speech.pcm').read_bytes()
+if not re.fullmatch(silence + b'\x01{9600}' + silence + b'\x02{9600}' + silence, speech):
+    sys.exit('speech sink: missing, reordered or altered prompt samples')
+print('speech sink: 2 prompts, 19200 payload bytes')
+PYTEST
 if [ "${AAHU_AUDIO:-}" = 1 ]; then
   [ "$(stat -c %s got.pcm)" = 4096 ] && echo "audio sink: 4096 bytes" || { echo "audio sink: wrong size"; exit 1; }
 else
   [ ! -e got.pcm ] && grep -q 'media over Bluetooth' hu.log && echo "audio: Bluetooth mode, no AA audio sink" || { echo "audio mode check failed"; exit 1; }
 fi
-# guidance voice: both prompts reach the speech player in order, speaker mix opened/closed per prompt
-want_sp=$( { head -c 9600 /dev/zero | tr '\0' '\1'; head -c 9600 /dev/zero | tr '\0' '\2'; } | md5sum)
-[ "$(md5sum < got-speech.pcm 2>/dev/null)" = "$want_sp" ] && echo "speech sink: 2 prompts, 19200 bytes" || { echo "speech sink: wrong data"; exit 1; }
 [ "$(tr '\n' ' ' < mix.log 2>/dev/null)" = "on 5 off 5 on 5 off 5 " ] && echo "speaker mix: on/off per prompt" || { echo "speaker mix: wrong ($(tr '\n' ' ' < mix.log 2>/dev/null))"; exit 1; }
-n=$($HOME/.cache/dh-lab/ffmpeg -v error -f h264 -i got.h264 -map 0:v -f framecrc - 2>/dev/null | grep -c '^0,')
-echo "video sink decodes: $n frames"
-[ "$n" -ge 60 ] || { echo "decode check failed"; exit 1; }
-$HOME/.cache/dh-lab/ffmpeg -v error -y -f h264 -i got.h264 -vf 'select=eq(n\,30)' -frames:v 1 "$HERE/frame30.png"
-[ $HU = 0 ] && [ $P = 0 ] && echo LOOPBACK PASS
+"$HOME/.cache/dh-lab/ffmpeg" -v error -y -f h264 -i got.h264 -vf 'select=eq(n\,30)' -frames:v 1 "$HERE/frame30.png" || exit 1
+[ "$HU" = 0 ] && [ "$P" = 0 ] && echo LOOPBACK PASS

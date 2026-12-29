@@ -26,6 +26,53 @@ function Get-Md5Lower([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm MD5).Hash.ToLowerInvariant()
 }
 
+function Restore-PendingAppUpgrade([string]$Destination) {
+    $previous = "$Destination.previous"
+    foreach ($path in @($Destination, $previous)) {
+        if ((Test-Path -LiteralPath $path) -and -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "AppUpgrade 경로가 파일이 아닙니다: $path"
+        }
+    }
+    if (Test-Path -LiteralPath $previous -PathType Leaf) {
+        if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+            Remove-Item -LiteralPath $previous -Force
+        } else {
+            Move-Item -LiteralPath $previous -Destination $Destination
+        }
+    }
+}
+
+function Publish-AppUpgrade([string]$Source, [string]$Destination, [string]$ExpectedHash) {
+    Restore-PendingAppUpgrade $Destination
+    $previous = "$Destination.previous"
+    $stage = "$Destination.new-$([Guid]::NewGuid().ToString('N'))"
+    try {
+        Copy-Item -LiteralPath $Source -Destination $stage
+        if ((Get-Md5Lower $stage) -ne $ExpectedHash) { throw "AppUpgrade 복사본 MD5 불일치" }
+        if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+            Move-Item -LiteralPath $Destination -Destination $previous
+        }
+        try {
+            Move-Item -LiteralPath $stage -Destination $Destination
+        } catch {
+            if (Test-Path -LiteralPath $previous -PathType Leaf) {
+                # Do not overwrite a destination created by another process.
+                if (-not (Test-Path -LiteralPath $Destination)) {
+                    Move-Item -LiteralPath $previous -Destination $Destination
+                }
+            }
+            throw
+        }
+        if (Test-Path -LiteralPath $previous -PathType Leaf) {
+            Remove-Item -LiteralPath $previous -Force
+        }
+    } finally {
+        if (Test-Path -LiteralPath $stage -PathType Leaf) {
+            Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Test-IsElf([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
     $fs = [System.IO.File]::OpenRead($Path)
@@ -45,13 +92,26 @@ function Test-BundleMd5([string]$BundlePath, [string]$Label) {
         Write-Err "$Label : MD5SUMS 파일이 없습니다 ($sumFile)"
         return $false
     }
+    $sourceDir = Join-Path $PayloadDir (Split-Path -Leaf $BundlePath)
+    $sourceSum = Join-Path $sourceDir 'MD5SUMS'
+    if (-not (Test-Path -LiteralPath $sourceSum -PathType Leaf) -or
+        (Get-Md5Lower $sumFile) -ne (Get-Md5Lower $sourceSum)) {
+        Write-Err "$Label : 배포본과 MD5SUMS가 일치하지 않습니다."
+        return $false
+    }
+    $seen = @{}
     $allOk = $true
     $count = 0
     foreach ($line in (Get-Content -LiteralPath $sumFile)) {
         $trim = $line.Trim()
         if (-not $trim) { continue }
         $parts = $trim -split '\s+', 2
-        if ($parts.Count -lt 2) { continue }
+        if ($parts.Count -ne 2 -or $parts[0] -notmatch '^[0-9a-f]{32}$' -or
+            $parts[1] -notmatch '^[a-z0-9_-][a-z0-9_.-]*$' -or $seen.ContainsKey($parts[1])) {
+            Write-Err "$Label : 잘못되거나 중복된 MD5SUMS 항목입니다."
+            return $false
+        }
+        $seen[$parts[1]] = $true
         $expected = $parts[0].ToLowerInvariant()
         $rel = $parts[1].Trim()
         $full = Join-Path $BundlePath $rel
@@ -68,6 +128,13 @@ function Test-BundleMd5([string]$BundlePath, [string]$Label) {
             $count++
         }
     }
+    foreach ($file in Get-ChildItem -LiteralPath $sourceDir -File) {
+        if ($file.Name -notin @('MD5SUMS', 'README-설치.txt') -and -not $seen.ContainsKey($file.Name)) {
+            Write-Err "$Label : MD5SUMS에 $($file.Name) 항목이 없습니다."
+            return $false
+        }
+    }
+    if ($count -eq 0 -or -not $seen.ContainsKey('install.sh')) { return $false }
     if ($allOk) {
         Write-Ok "$Label : $count 개 파일 MD5 일치"
     }
@@ -117,6 +184,7 @@ function Normalize-TargetRoot([string]$Raw) {
     $t = $Raw.Trim().Trim('"')
     if ($t -match '^[A-Za-z]$') { return ($t.ToUpper() + ':\') }
     if ($t -match '^[A-Za-z]:$') { return ($t.ToUpper() + '\') }
+    if ([System.IO.Path]::DirectorySeparatorChar -eq '/') { return $t }
     return $t.TrimEnd('\') + '\'
 }
 
@@ -228,8 +296,8 @@ function Test-DrivePartition([string]$Root) {
         Write-Ok "파티션 형식 정상: MBR / Offset=$($part.Offset/1024)KB / MbrType=$($part.MbrType) ($($part.Type))"
         return $true
     } catch {
-        Write-Warn "파티션 타입(MBR/FAT32) 조회 생략: $($_.Exception.Message)"
-        return $true
+        Write-Warn "파티션 형식을 확인하지 못했습니다: $($_.Exception.Message)"
+        return $false
     }
 }
 
@@ -243,27 +311,6 @@ function Find-RecoverAppUpgrade {
         if (Test-Path -LiteralPath $c -PathType Leaf) { return $c }
     }
     return $null
-}
-
-function Get-UserDataNames([string]$ExistingDir, [string]$PayloadBundle) {
-    # 기존 번들 폴더에서 "패치 payload에 없는 항목" = 사용자 설정/플래그 파일 이름 목록
-    # (aahu.conf, dhcp.conf, imirror.conf, disable-*, enable-*, show-volpill, force-*, use-usb 외 임의 파일)
-    $names = @()
-    if (-not (Test-Path -LiteralPath $ExistingDir -PathType Container)) { return $names }
-    $payloadNames = @{}
-    if (Test-Path -LiteralPath $PayloadBundle -PathType Container) {
-        foreach ($e in (Get-ChildItem -LiteralPath $PayloadBundle -Force -ErrorAction SilentlyContinue)) {
-            $payloadNames[$e.Name.ToLowerInvariant()] = $true
-        }
-    }
-    foreach ($e in (Get-ChildItem -LiteralPath $ExistingDir -Force -ErrorAction SilentlyContinue)) {
-        if ($e.Name -eq '__pycache__') { continue }
-        if ($e.Name.StartsWith('.')) { continue }
-        if (-not $payloadNames.ContainsKey($e.Name.ToLowerInvariant())) {
-            $names += $e.Name
-        }
-    }
-    return $names
 }
 
 function Remove-SDPatchArtifacts([string]$Root) {
@@ -373,8 +420,21 @@ function Invoke-Verify([string]$Root) {
     return $ok
 }
 
-function Invoke-Apply([string]$Root) {
+function Invoke-SDWrite([string]$Root, [scriptblock]$Operation) {
     Assert-SafeTarget $Root
+    if (-not (Test-DrivePartition $Root)) {
+        throw "파티션 검사를 통과하지 못했습니다. SD카드에 쓰기 전에 파티션 형식과 조회 권한을 확인하세요."
+    }
+    $lock = [System.IO.File]::Open((Join-Path $Root '.dh-sd-write.lock'),
+        'OpenOrCreate', 'ReadWrite', 'None')
+    try {
+        & $Operation $Root
+    } finally {
+        $lock.Dispose()
+    }
+}
+
+function Invoke-Apply([string]$Root) {
     if (-not (Test-PayloadIntegrity)) {
         throw "패치 원본(payload) 검증 실패. 작업을 중단합니다."
     }
@@ -391,9 +451,7 @@ function Invoke-Apply([string]$Root) {
 
     $appDst = Join-Path $Root 'AppUpgrade'
     $bakDst = Join-Path $Root 'AppUpgrade.stock.bak'
-    $cpDst  = Join-Path $Root 'CP_INSTALL'
-    $aaDst  = Join-Path $Root 'AA_INSTALL'
-    $imDst  = Join-Path $Root 'IM_INSTALL'
+    Restore-PendingAppUpgrade $appDst
 
     Write-Host "`n[1/3] 순정 AppUpgrade 백업 처리..."
     if (Test-Path -LiteralPath $appDst -PathType Leaf) {
@@ -415,50 +473,21 @@ function Invoke-Apply([string]$Root) {
         }
     }
 
-    Write-Host "`n[2/3] AppUpgrade, CP_INSTALL, AA_INSTALL, IM_INSTALL 복사 중 (사용자 설정 파일 보존)..."
-    # 업데이트 때 폴더를 통째로 지웠다 다시 복사하므로, payload에 없는 사용자 파일
-    # (aahu.conf, dhcp.conf, disable-*, enable-*, show-volpill, force-* 등)은 임시 보관했다가 되돌린다.
-    $stage = Join-Path $env:TEMP ('dh_sd_preserve_' + [Guid]::NewGuid().ToString('N'))
-    $preserved = @()
-    try {
-        foreach ($bundle in @('CP_INSTALL', 'AA_INSTALL', 'IM_INSTALL')) {
-            $dstDir = Join-Path $Root $bundle
-            if (-not (Test-Path -LiteralPath $dstDir -PathType Container)) { continue }
-            $userNames = @(Get-UserDataNames $dstDir (Join-Path $PayloadDir $bundle))
-            if ($userNames.Count -eq 0) { continue }
-            $stageDir = Join-Path $stage $bundle
-            New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
-            foreach ($un in $userNames) {
-                Copy-Item -LiteralPath (Join-Path $dstDir $un) -Destination (Join-Path $stageDir $un) -Recurse -Force
-                $preserved += ($bundle + '\' + $un)
-            }
+    Write-Host "`n[2/3] 관리 파일 복사 중 (사용자 설정 파일 보존)..."
+    foreach ($bundle in @('CP_INSTALL', 'AA_INSTALL', 'IM_INSTALL')) {
+        $source = Join-Path $PayloadDir $bundle
+        if (-not (Test-Path -LiteralPath $source -PathType Container)) { continue }
+        $destination = Join-Path $Root $bundle
+        New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        foreach ($entry in Get-ChildItem -LiteralPath $source -Force) {
+            # Copy only package-owned entries so retries never discard user settings.
+            Copy-Item -LiteralPath $entry.FullName -Destination $destination -Recurse -Force
         }
-        Copy-Item -LiteralPath (Join-Path $PayloadDir 'AppUpgrade') -Destination $appDst -Force
-        if (Test-Path -LiteralPath $cpDst) { Remove-Item -LiteralPath $cpDst -Recurse -Force }
-        if (Test-Path -LiteralPath $aaDst) { Remove-Item -LiteralPath $aaDst -Recurse -Force }
-        if (Test-Path -LiteralPath $imDst) { Remove-Item -LiteralPath $imDst -Recurse -Force }
-        Copy-Item -LiteralPath (Join-Path $PayloadDir 'CP_INSTALL') -Destination $cpDst -Recurse
-        Copy-Item -LiteralPath (Join-Path $PayloadDir 'AA_INSTALL') -Destination $aaDst -Recurse
-        if (Test-Path -LiteralPath (Join-Path $PayloadDir 'IM_INSTALL') -PathType Container) {
-            Copy-Item -LiteralPath (Join-Path $PayloadDir 'IM_INSTALL') -Destination $imDst -Recurse
-        }
-        Get-ChildItem -LiteralPath $cpDst,$aaDst,$imDst -Recurse -Directory -Filter '__pycache__' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-        foreach ($item in $preserved) {
-            $split = $item -split '\\', 2
-            $dstDir = Join-Path $Root $split[0]
-            if (-not (Test-Path -LiteralPath $dstDir -PathType Container)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
-            $target = Join-Path $dstDir $split[1]
-            if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
-            Copy-Item -LiteralPath (Join-Path (Join-Path $stage $split[0]) $split[1]) -Destination $target -Recurse -Force
-            Write-Ok "사용자 설정 보존 복원: $item"
-        }
-    } catch {
-        Write-Err "패치 복사/설정 보존 중 오류: $($_.Exception.Message)"
-        Write-Warn "보관해 둔 사용자 설정 파일은 자동 삭제하지 않았습니다: $stage"
-        throw
+        Get-ChildItem -LiteralPath $destination -Recurse -Directory -Filter '__pycache__' -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     }
-    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-    Write-Ok "파일 복사 완료 (사용자 설정 보존 $($preserved.Count)개)"
+    $appSource = Join-Path $PayloadDir 'AppUpgrade'
+    Publish-AppUpgrade $appSource $appDst (Get-Md5Lower $appSource)
 
     Write-Host "`n[3/3] 복사된 SD카드 무결성 검증..."
     $verified = Invoke-Verify $Root
@@ -475,9 +504,9 @@ function Invoke-Apply([string]$Root) {
 }
 
 function Invoke-Restore([string]$Root) {
-    Assert-SafeTarget $Root
     $appDst = Join-Path $Root 'AppUpgrade'
     $bakDst = Join-Path $Root 'AppUpgrade.stock.bak'
+    Restore-PendingAppUpgrade $appDst
     $recoverSrc = Find-RecoverAppUpgrade
 
     Write-Host "`n[순정 복원] 대상: $Root" -ForegroundColor Cyan
@@ -487,14 +516,9 @@ function Invoke-Restore([string]$Root) {
         # 차량에서 [홈 > 설정 > 시스템 정보 > 업데이트] 1회로 차량 내부(/rw_data/aahu·dhcp·imirror, myip.sh 훅)와
         # SD 패치 파일(AA/CP/IM_INSTALL, AppUpgrade, .stock.bak, 로그)까지 한 번에 정리된다.
         $srcHash = Get-Md5Lower $recoverSrc
-        $tmpDst = Join-Path $Root '.AppUpgrade.recover.tmp'
-        if (Test-Path -LiteralPath $tmpDst) { Remove-Item -LiteralPath $tmpDst -Force }
-        Copy-Item -LiteralPath $recoverSrc -Destination $tmpDst -Force
-        if ((Get-Md5Lower $tmpDst) -ne $srcHash) { throw "recover AppUpgrade 복사 검증 실패 (MD5 불일치)." }
-        if (Test-IsElf $tmpDst) { throw "recover AppUpgrade 가 스크립트가 아닌 ELF입니다. 복원을 중단합니다." }
-        if (([System.IO.File]::ReadAllBytes($tmpDst)) -contains 13) { throw "recover AppUpgrade 에 CRLF가 포함되어 있습니다 (차량 실행 불가). 복원을 중단합니다." }
-        if (Test-Path -LiteralPath $appDst) { Remove-Item -LiteralPath $appDst -Force }
-        Move-Item -LiteralPath $tmpDst -Destination $appDst
+        if (Test-IsElf $recoverSrc) { throw "recover AppUpgrade 가 스크립트가 아닌 ELF입니다. 복원을 중단합니다." }
+        if (([System.IO.File]::ReadAllBytes($recoverSrc)) -contains 13) { throw "recover AppUpgrade 에 CRLF가 포함되어 있습니다 (차량 실행 불가). 복원을 중단합니다." }
+        Publish-AppUpgrade $recoverSrc $appDst $srcHash
         Write-Ok "완전 복원용 recover/AppUpgrade 배치 완료 ($srcHash)"
         if (Test-Path -LiteralPath $bakDst -PathType Leaf) {
             Write-Warn "AppUpgrade.stock.bak 은 보존했습니다 (차량 복원 실행 시 함께 삭제됨)."
@@ -528,7 +552,7 @@ function Invoke-Restore([string]$Root) {
         throw "AppUpgrade.stock.bak 이 순정 ELF 파일이 아닙니다. 안전을 위해 복원을 중단합니다."
     }
     $bakHash = Get-Md5Lower $bakDst
-    Copy-Item -LiteralPath $bakDst -Destination $appDst -Force
+    Publish-AppUpgrade $bakDst $appDst $bakHash
     if ((Get-Md5Lower $appDst) -ne $bakHash) { throw "AppUpgrade 복원 후 해시가 일치하지 않습니다." }
     if (-not (Test-IsElf $appDst)) { throw "복원된 AppUpgrade 가 순정 ELF가 아닙니다." }
     Remove-Item -LiteralPath $bakDst -Force
@@ -562,8 +586,8 @@ try {
         Write-Host "  [0] 종료"
         $choice = Read-Host "`n번호를 선택하세요"
         switch ($choice) {
-            '1' { Invoke-Apply $root }
-            '2' { Invoke-Restore $root }
+            '1' { Invoke-SDWrite $root { param($card) Invoke-Apply $card } }
+            '2' { Invoke-SDWrite $root { param($card) Invoke-Restore $card } }
             '3' { $null = Invoke-Verify $root }
             '4' {
                 $cmp = Join-Path $ScriptDir 'compare-fix-sd.ps1'
@@ -573,9 +597,9 @@ try {
             default { Write-Err "잘못된 입력입니다: $choice"; exit 1 }
         }
     } elseif ($Action -eq 'apply') {
-        Invoke-Apply $root
+        Invoke-SDWrite $root { param($card) Invoke-Apply $card }
     } elseif ($Action -eq 'restore') {
-        Invoke-Restore $root
+        Invoke-SDWrite $root { param($card) Invoke-Restore $card }
     } elseif ($Action -eq 'verify') {
         if (-not (Invoke-Verify $root)) { exit 1 }
     }

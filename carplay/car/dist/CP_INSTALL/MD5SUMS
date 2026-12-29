@@ -7,5 +7,5 @@ f65087746f6c8a1318cfe1f6d9e6a3d4  dhcp.conf.example
 39a1944852977c07d0d961fea48d784c  install.sh
 ceb0c620fdd5a7f29762b2714d9ac9f5  run-dhcp.sh
 0e54b66a8429722d99e080f1bf9d850f  start-cp.sh
-c15400cf09a12f13f97c15ae882ad042  uninstall.sh
+75b0ea720446abb28083f3adece966bd  uninstall.sh
 b4ce8f3f6e9eb28e2db06b6714f9f762  VERSION

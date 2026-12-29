@@ -226,7 +226,7 @@ if [ -n "$LOGSD" ]; then
     grep -iE 'mmc|fat|io error|crc|blk_update|remount-ro|ext4|jbd2|readonly' "$AU_DMESG_CLEAN" 2>/dev/null | tail -n 30
     echo "--- dmesg (usb/vaapi/err tail 80, Overlay2 spam filtered) ---"; grep -iE 'usb|ehci|ohci|uhci|usbfs|over-current|reset|disconnect|alsa|hda|cirrus|05ac|18d1|04e8|idVendor=1314|1314:|vaapi|emgd|overlay|oom|killed|segfault' "$AU_DMESG_CLEAN" 2>/dev/null | tail -n 80
     echo "--- dmesg (raw tail 60, Overlay2 spam filtered) ---"; tail -n 60 "$AU_DMESG_CLEAN" 2>/dev/null
-    for tf in /rw_data/aahu/video-mode.log /rw_data/imirror/video-mode.log /tmp/aa-video-mode.log /tmp/im-status.txt /tmp/aa-active-res /tmp/aa-active-dec /tmp/aa-has-mixvideo /tmp/aa-mixvideo-failed /tmp/aa-nativedec-failed /tmp/im-nativedec-failed /tmp/aa-mic-err.log /tmp/aa-voice-err.log /tmp/aa-audio-hw.txt /rw_data/dhcp/video-mode.log /tmp/cp-active-dec /tmp/cp-mixvideo-failed /tmp/cp-nativedec-failed /tmp/cp-mic-err.log; do
+    for tf in /rw_data/aahu/video-mode.log /rw_data/imirror/video-mode.log /tmp/aa-video-mode.log /tmp/im-status.txt /tmp/aa-active-res /tmp/aa-active-dec /tmp/aa-has-mixvideo /tmp/aa-mixvideo-failed /tmp/aa-nativedec-failed /tmp/im-nativedec-failed /tmp/aa-mic-err.log /tmp/aa-voice-err.tail /tmp/aa-voice-err.log /tmp/aa-audio-hw.txt /rw_data/dhcp/video-mode.log /tmp/cp-active-dec /tmp/cp-mixvideo-failed /tmp/cp-nativedec-failed /tmp/cp-mic-err.log; do
       [ -f "$tf" ] || continue
       echo "--- $tf ---"
       tail -n 120 "$tf" 2>/dev/null
