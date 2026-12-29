@@ -74,6 +74,17 @@ function Test-IsNaviTarget([string]$Root) {
            (Test-Path -LiteralPath (Join-Path $Root 'Bin\AppNavi'))
 }
 
+function Get-TargetDriveType([string]$Root) {
+    # Works without elevation; used to hard-block confirmed internal (Fixed) drives when storage cmdlets cannot query.
+    if ($Root -notmatch '^[A-Za-z]:\\$') { return 'Path' }
+    try {
+        $di = New-Object System.IO.DriveInfo($Root)
+        return [string]$di.DriveType
+    } catch {
+        return 'Unknown'
+    }
+}
+
 function Test-DrivePartition([string]$Root) {
     if ($Root -notmatch '^[A-Za-z]:\\$') { return $true }
     $dl = $Root.Substring(0, 1)
@@ -95,8 +106,28 @@ function Test-DrivePartition([string]$Root) {
         Write-Host "  [OK]   파티션 형식 정상: MBR / Offset=$($part.Offset/1024)KB / MbrType=$($part.MbrType)" -ForegroundColor Green
         return $true
     } catch {
-        Write-Host "  [경고] 파티션 형식을 확인하지 못했습니다: $($_.Exception.Message)" -ForegroundColor Yellow
-        return $false
+        # Storage cmdlets need elevation (CIM AccessDenied) or may be unavailable: unverified, not bad. Continue.
+        $ex = $_.Exception
+        $msg = $ex.Message
+        $dtype = Get-TargetDriveType $Root
+        if ($dtype -eq 'Fixed') {
+            Write-Host "  [ERROR] 고정 디스크(Fixed: $Root)에는 작업할 수 없습니다." -ForegroundColor Red
+            return $false
+        }
+        $noAccess = ($ex -is [System.UnauthorizedAccessException]) -or
+                    ($ex -is [System.Management.Automation.CommandNotFoundException]) -or
+                    ($ex.GetType().Name -eq 'CimException') -or
+                    ($msg -match '(?i)access|denied|cim|permission|not available|권한|액세스|not recognized|찾을 수 없습니다|not found')
+        if ($noAccess) {
+            Write-Host "  [경고] 비관리자 권한이라 파티션 검사 건너뜀 (관리자 PowerShell이면 MBR/Offset/MbrType까지 확인합니다)." -ForegroundColor Yellow
+            Write-Host "  [경고] 파티션 조회 오류: $msg" -ForegroundColor Yellow
+        } else {
+            Write-Host "  [경고] 파티션 형식을 확인하지 못했습니다 - 파티션 검사 건너뜀: $msg" -ForegroundColor Yellow
+        }
+        if ($dtype -eq 'Removable') {
+            Write-Host "  [OK]   대상 확인: 이동식 드라이브($Root) - 복원 SD 준비를 계속합니다." -ForegroundColor Green
+        }
+        return $true
     }
 }
 
@@ -160,6 +191,10 @@ if ($target -match '^[Cc]:\\$') {
     Write-Host "[ERROR] C:\ 드라이브는 선택할 수 없습니다." -ForegroundColor Red
     exit 1
 }
+if ((Test-Path -LiteralPath $target -PathType Container) -and (Get-TargetDriveType $target) -eq 'Fixed') {
+    Write-Host "[ERROR] $target 는 고정 디스크(Fixed)입니다. 내비게이션 SD카드(이동식 드라이브)만 대상으로 합니다." -ForegroundColor Red
+    exit 1
+}
 
 # SD 식별/안전 검사 (patch-sd.ps1 수준)
 $idOk = Test-IsNaviTarget $target
@@ -189,9 +224,9 @@ if ((-not $idOk) -or (-not $partOk)) {
     }
 }
 
+$lockPath = Join-Path $target '.dh-sd-write.lock'
 try {
-    $lock = [System.IO.File]::Open((Join-Path $target '.dh-sd-write.lock'),
-        'OpenOrCreate', 'ReadWrite', 'None')
+    $lock = [System.IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
 } catch {
     Write-Host "  [실패] SD 작업 잠금 획득 실패: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
@@ -223,6 +258,14 @@ try {
     }
 } finally {
     $lock.Dispose()
+    try {
+        if (Test-Path -LiteralPath $lockPath -PathType Leaf) {
+            Remove-Item -LiteralPath $lockPath -Force -ErrorAction Stop
+            Write-Host "  제거됨: $lockPath"
+        }
+    } catch {
+        Write-Host "  [경고] 잠금 파일을 제거하지 못했습니다: $lockPath ($($_.Exception.Message))" -ForegroundColor Yellow
+    }
 }
 
 Write-Host ""

@@ -272,9 +272,24 @@ function Assert-SafeTarget([string]$Root) {
     }
 }
 
+function Get-TargetDriveType([string]$Root) {
+    # Works without elevation; used to hard-block confirmed internal (Fixed) drives when storage cmdlets cannot query.
+    if ($Root -notmatch '^[A-Za-z]:\\$') { return 'Path' }
+    try {
+        $di = New-Object System.IO.DriveInfo($Root)
+        return [string]$di.DriveType
+    } catch {
+        return 'Unknown'
+    }
+}
+
 function Test-DrivePartition([string]$Root) {
     if ($Root -notmatch '^[A-Za-z]:\\$') { return $true }
     $dl = $Root.Substring(0, 1)
+    if ($env:SystemDrive -and ($Root -ieq ($env:SystemDrive.TrimEnd('\') + '\'))) {
+        Write-Err "안전 차단: 시스템 드라이브($Root)에는 적용할 수 없습니다."
+        return $false
+    }
     try {
         $part = Get-Partition -DriveLetter $dl -ErrorAction Stop
         $disk = Get-Disk -Number $part.DiskNumber -ErrorAction Stop
@@ -296,8 +311,29 @@ function Test-DrivePartition([string]$Root) {
         Write-Ok "파티션 형식 정상: MBR / Offset=$($part.Offset/1024)KB / MbrType=$($part.MbrType) ($($part.Type))"
         return $true
     } catch {
-        Write-Warn "파티션 형식을 확인하지 못했습니다: $($_.Exception.Message)"
-        return $false
+        # Get-Partition/Get-Disk (Storage module) need an elevated PowerShell (CIM AccessDenied), or the module may
+        # be missing. That is "unverified", not "bad partition": warn and continue for removable SD cards only.
+        $ex = $_.Exception
+        $msg = $ex.Message
+        $dtype = Get-TargetDriveType $Root
+        if ($dtype -eq 'Fixed') {
+            Write-Err "고정 디스크(Fixed: $Root)에는 작업할 수 없습니다. 내비게이션 SD카드(이동식 드라이브)를 선택하세요."
+            return $false
+        }
+        $noAccess = ($ex -is [System.UnauthorizedAccessException]) -or
+                    ($ex -is [System.Management.Automation.CommandNotFoundException]) -or
+                    ($ex.GetType().Name -eq 'CimException') -or
+                    ($msg -match '(?i)access|denied|cim|permission|not available|권한|액세스|not recognized|찾을 수 없습니다|not found')
+        if ($noAccess) {
+            Write-Warn "비관리자 권한이라 파티션 검사 건너뜀 (관리자 PowerShell이면 MBR/Offset/MbrType까지 확인합니다)."
+            Write-Warn "파티션 조회 오류: $msg"
+        } else {
+            Write-Warn "파티션 형식을 확인하지 못했습니다 - 파티션 검사 건너뜀: $msg"
+        }
+        if ($dtype -eq 'Removable') {
+            Write-Ok "대상 확인: 이동식 드라이브($Root) - 설치/복원을 계속합니다."
+        }
+        return $true
     }
 }
 
@@ -316,14 +352,22 @@ function Find-RecoverAppUpgrade {
 function Remove-SDPatchArtifacts([string]$Root) {
     # SD카드의 패치 산출물만 제거한다. DH_LOGS\, AppUpgrade.stock.bak, 순정 지도/파일은 보존.
     $removed = 0
-    foreach ($name in @('AA_INSTALL', 'CP_INSTALL', 'IM_INSTALL', 'cp-appupgrade.log', 'dh-hwinfo.log', 'diag-logs.txt', 'diag-logs.txt.old')) {
+    foreach ($name in @('AA_INSTALL', 'CP_INSTALL', 'IM_INSTALL', 'cp-appupgrade.log', 'dh-hwinfo.log', 'diag-logs.txt', 'diag-logs.txt.old', '.dh-sd-write.lock')) {
         $item = Join-Path $Root $name
-        if (Test-Path -LiteralPath $item) {
-            Remove-Item -LiteralPath $item -Recurse -Force
-            if (Test-Path -LiteralPath $item) { throw "제거 후에도 남아 있습니다: $item" }
-            Write-Ok "제거 완료: $name"
-            $removed++
+        if (-not (Test-Path -LiteralPath $item)) { continue }
+        try {
+            Remove-Item -LiteralPath $item -Recurse -Force -ErrorAction Stop
+        } catch {
+            if ($name -eq '.dh-sd-write.lock') {
+                # Invoke-SDWrite still holds this lock during the operation; it is removed right after Dispose().
+                Write-Warn "잠금 파일(.dh-sd-write.lock)은 작업 잠금을 푼 뒤 제거합니다."
+                continue
+            }
+            throw
         }
+        if (Test-Path -LiteralPath $item) { throw "제거 후에도 남아 있습니다: $item" }
+        Write-Ok "제거 완료: $name"
+        $removed++
     }
     return $removed
 }
@@ -425,12 +469,20 @@ function Invoke-SDWrite([string]$Root, [scriptblock]$Operation) {
     if (-not (Test-DrivePartition $Root)) {
         throw "파티션 검사를 통과하지 못했습니다. SD카드에 쓰기 전에 파티션 형식과 조회 권한을 확인하세요."
     }
-    $lock = [System.IO.File]::Open((Join-Path $Root '.dh-sd-write.lock'),
-        'OpenOrCreate', 'ReadWrite', 'None')
+    $lockPath = Join-Path $Root '.dh-sd-write.lock'
+    $lock = [System.IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
     try {
         & $Operation $Root
     } finally {
         $lock.Dispose()
+        try {
+            if (Test-Path -LiteralPath $lockPath -PathType Leaf) {
+                Remove-Item -LiteralPath $lockPath -Force -ErrorAction Stop
+                Write-Ok "제거 완료: .dh-sd-write.lock"
+            }
+        } catch {
+            Write-Warn "잠금 파일을 제거하지 못했습니다: $($_.Exception.Message)"
+        }
     }
 }
 

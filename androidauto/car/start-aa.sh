@@ -254,12 +254,18 @@ export_boot_logs_once() {
     RESTORE_RO_DONE=0
     restore_ro() {
       [ "$RESTORE_RO_DONE" = 1 ] && return 0
-      sync 2>/dev/null || return 1
+      _sync_failed=0
+      sync 2>/dev/null || _sync_failed=1
       if [ "$WAS_RO" = 1 ] && ! mount -o remount,ro /navi 2>/dev/null; then
         echo "$(date) start-aa: could not restore /navi to read-only" >> "$LOG"
         return 1
       fi
       RESTORE_RO_DONE=1
+      if [ "$_sync_failed" = 1 ]; then
+        echo "$(date) start-aa: sync failed before restoring /navi read-only" >> "$LOG"
+        return 1
+      fi
+      return 0
     }
     trap 'restore_ro' EXIT
     trap 'exit 130' INT

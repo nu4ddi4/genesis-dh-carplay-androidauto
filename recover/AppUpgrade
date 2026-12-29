@@ -45,6 +45,25 @@ log() {
   echo "$(date 2>/dev/null) $*" >> /rw_data/dh-recover.log 2>/dev/null
 }
 
+# Create an empty private temp file in <dir> named <prefix>.XXXXXX (or <prefix>.$$.<n>).
+# Uses mktemp when the vehicle has it; otherwise creates the file atomically with set -C (noclobber).
+dh_mktemp() {
+  _dir=$1; _pref=$2
+  if command -v mktemp >/dev/null 2>&1; then
+    _p=$(mktemp "$_dir/$_pref.XXXXXX" 2>/dev/null) && [ -n "$_p" ] && { printf '%s\n' "$_p"; return 0; }
+  fi
+  _i=0
+  while [ "$_i" -lt 100 ]; do
+    _p="$_dir/$_pref.$$.${_i}"
+    if ( set -C; : > "$_p" ) 2>/dev/null; then
+      printf '%s\n' "$_p"
+      return 0
+    fi
+    _i=$((_i + 1))
+  done
+  return 1
+}
+
 restore_sd_ro() {
   [ "$RESTORE_RO_DONE" = 1 ] && return 0
   _sync_failed=0
@@ -259,7 +278,7 @@ cleanup_internal() {
   done
 
   if [ -f "$MYIP" ]; then
-    if TMPM=$(mktemp "${MYIP}.recover.XXXXXX") && awk '
+    if TMPM=$(dh_mktemp "${MYIP%/*}" "${MYIP##*/}.recover") && awk '
       /^# >>> (aahu|dhcp|imirror)/ { skip=1; next }
       /^# <<< (aahu|dhcp|imirror)/ { skip=0; next }
       /\/rw_data\/(aahu|dhcp|imirror)\// { next }
@@ -332,9 +351,10 @@ fi
 report_upgrade_result() {
   _status="/rw_data/home/meego/$1"
   rm -f "/rw_data/home/meego/$2" 2>/dev/null || return 1
-  touch "$_status" 2>/dev/null &&
-    chown 500:500 "$_status" 2>/dev/null &&
-    chmod 666 "$_status" 2>/dev/null
+  touch "$_status" 2>/dev/null || return 1
+  chown 500:500 "$_status" 2>/dev/null || log "WARNING: could not chown $_status (continuing)"
+  chmod 666 "$_status" 2>/dev/null || log "WARNING: could not chmod $_status (continuing)"
+  return 0
 }
 
 # 8. Show the result on X11 without covering the rear camera.
@@ -475,14 +495,24 @@ cleanup_recovery() {
 fail_recovery() {
   report_upgrade_result upgrade_fail upgrade_pass || log "ERROR: could not report the failed upgrade"
   restore_recovery_entry || log "ERROR: could not put AppUpgrade back on the SD; prepare the recovery SD again"
-  if [ "$RESTORE_RO_DONE" = 0 ] && [ -d "$SDROOT/DH_LOGS" ] && [ -w "$SDROOT/DH_LOGS" ]; then
-    LOGSD="$SDROOT/DH_LOGS/dh-recover.log"
+  # Record PARTIAL on the SD log whenever the card can be written. This also covers the card that was
+  # already mounted rw at start (WAS_RO empty) and one remounted ro just before this failure.
+  if [ -z "$LOGSD" ] && [ -d "$SDROOT/DH_LOGS" ]; then
+    if [ "$RESTORE_RO_DONE" = 1 ] && [ "$WAS_RO" = 1 ]; then
+      mount -o remount,rw "$SDROOT" 2>/dev/null && RESTORE_RO_DONE=0
+    fi
+    if { [ "$RESTORE_RO_DONE" = 0 ] || [ "$WAS_RO" != 1 ]; } && [ -w "$SDROOT/DH_LOGS" ]; then
+      LOGSD="$SDROOT/DH_LOGS/dh-recover.log"
+    fi
   fi
   log "=== Factory Stock Recovery PARTIAL - $1 ==="
   restore_sd_ro || log "ERROR: could not restore the SD mount state"
   show_banner 0 "STOCK RESTORE PARTIAL - $1" "$2"
   exit 1
 }
+
+# From here on every exit runs cleanup_recovery (removes the temp copy, puts AppUpgrade back on failure).
+trap 'cleanup_recovery' EXIT
 
 if [ "$INTERNAL_CLEAN_FAIL" = 1 ]; then
   fail_recovery "INTERNAL CLEANUP FAILED" "Keep the recovery SD and retry Update."
@@ -493,23 +523,24 @@ if [ "$SD_CLEAN_FAIL" = 1 ]; then
 fi
 
 # Keep a local copy until cleanup, mount restoration and result reporting all succeed.
-trap 'cleanup_recovery' EXIT
-if ! RECOVERY_COPY=$(mktemp /tmp/.dh-recovery-entry.XXXXXX) ||
+if ! RECOVERY_COPY=$(dh_mktemp /tmp .dh-recovery-entry) ||
    ! cp -p "$SDROOT/AppUpgrade" "$RECOVERY_COPY"; then
+  [ -z "$RECOVERY_COPY" ] || rm -f "$RECOVERY_COPY" 2>/dev/null
+  RECOVERY_COPY=""
   fail_recovery "RECOVERY BACKUP FAILED" "Keep the recovery SD and retry Update."
 fi
 sd_artifact AppUpgrade
 if [ "$SD_CLEAN_FAIL" = 1 ]; then
   fail_recovery "SD CLEANUP FAILED" "Check the SD card and retry Update."
 fi
-if ! restore_sd_ro; then
-  fail_recovery "SD REMOUNT FAILED" "Check the SD mount before retrying."
-fi
 if ! report_upgrade_result upgrade_pass upgrade_fail; then
   fail_recovery "STATUS WRITE FAILED" "Check recovery logs before retrying."
 fi
-
+# Mirror COMPLETE to DH_LOGS/dh-recover.log while the SD is still writable, then remount read-only.
 log "=== Factory Stock Recovery COMPLETE - rebooting returns to stock ==="
+if ! restore_sd_ro; then
+  fail_recovery "SD REMOUNT FAILED" "Check the SD mount before retrying."
+fi
 rm -f /rw_data/dh-recover.log /rw_data/dh-recover.log.old 2>/dev/null || true
 show_banner 1 "DH FACTORY STOCK RESTORED OK!" "All AA/CarPlay patch files removed. Please reboot."
 exit 0
