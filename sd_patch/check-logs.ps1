@@ -25,7 +25,7 @@ function Get-SnapshotReport([string]$Text) {
     $verLines = @()
     $skipAutoSync = 0
     foreach ($line in ($Text -split '\r?\n')) {
-        if ($line.StartsWith('--- ') -or $line.StartsWith('=== ')) {
+        if ($line.StartsWith('--- ') -or $line.StartsWith('=== ') -or $line.StartsWith('==> ')) {
             $src = switch -Regex ($line) {
                 '^--- /rw_data/aahu/aahu\.log (?:\(tail \d+\) )?---$' { 'aa' }
                 '^--- /rw_data/aahu/hud\.log (?:\(tail \d+\) )?---$' { 'hud' }

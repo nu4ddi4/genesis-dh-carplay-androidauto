@@ -130,7 +130,8 @@ class AutoCheck(unittest.TestCase):
         report = self.analyze({'DH_LOGS_op-latest.log': snap})
         self.assertIn('[SEEN] VERSION  aahu 2026-12-29 R1.1.2 (v8.4) | dhcp 2026-12-25 R1.1.1 (v8.3) | imirror 2026-12-23 v1.5', report)
         self.assertIn('[WARN] SD 자동 동기화 건너뜀 1 회', report)
-        self.assertIn('[SEEN] B2 디코더 폴백  native 기동 2 / TTL 재시도 1 / stall 재시도 0 / 실패 0 / legacy 0 / TTL 차단 0', report)
+        # only the AA video-mode section is parsed (dhcp/imirror headers reset the source)
+        self.assertIn('[SEEN] B2 디코더 폴백  native 기동 1 / TTL 재시도 1 / stall 재시도 0 / 실패 0 / legacy 0 / TTL 차단 0', report)
 
     def test_legacy_video_mode_tail_header_still_parsed(self):
         snap = ('--- video mode log (Xv candidates + tail 40) ---\n'
@@ -160,6 +161,7 @@ class AutoCheck(unittest.TestCase):
         self.assertIn('[SEEN] B5 믹스 테일  테일 200ms / 믹스 ON 1 OFF 2 (구간 1 회 평균 450ms 최대 450ms)', report)
 
 
+@unittest.skipUnless(os.name == 'posix' and shutil.which('dash'), 'needs POSIX dash shell')
 class SafetyHardening(unittest.TestCase):
     """H1 VERSION guard, M2 failed-bundle launch gate and the real op-latest video-mode header."""
 
