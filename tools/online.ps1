@@ -14,10 +14,20 @@
     }
 }
 
+function Get-PackageHash($Path) {
+    # Windows PowerShell may inherit a PSModulePath without Get-FileHash.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
 function Confirm-Package($Dir, $Name) {
     $pattern = '^([a-fA-F0-9]{64})  ' + [regex]::Escape($Name) + '$'
     $lines = @(Get-Content -LiteralPath "$Dir/SHA256SUMS.txt" | Where-Object { $_ -cmatch $pattern })
-    if ($lines.Count -ne 1 -or (Get-FileHash -Algorithm SHA256 -LiteralPath "$Dir/$Name").Hash -ne $lines[0].Substring(0,64)) {
+    if ($lines.Count -ne 1 -or (Get-PackageHash "$Dir/$Name") -ne $lines[0].Substring(0,64)) {
         throw 'SHA-256 mismatch. Refusing to run.'
     }
 }
