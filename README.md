@@ -33,7 +33,7 @@
 2. **PC에서 패치** — `DH-Patcher.cmd` → **`1`** (`CarPlay + Android Auto 패치 적용`) → `>>> 검증 결과: SD카드 패치 정상 (PASS) <<<` 확인 → `DH-Patcher.cmd` → **`2`**으로 한 번 더 확인 → **하드웨어 안전하게 제거** 후 SD 분리.
 3. **차량에서 설치** — SD를 내비 슬롯에 꽂고 **주차 + 시동 ON** 상태에서 **`홈 > 설정 > 시스템 정보 > 업데이트` 1회** → 초록색 `DH CarPlay + AA PATCH INSTALLED OK!` / `Build: aahu 2026-12-29 R1.1.2 (v8.4)` → 재시동.
 
-- **받는 곳**: 이 fork(`nu4ddi4/genesis-dh-carplay-androidauto`)에는 Releases가 없고 기본 브랜치 `main`은 업스트림 R1.1.1 원본입니다. 반드시 **[`needs-car-test` 브랜치](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/tree/needs-car-test)를 선택한 뒤** `<> Code` → `Download ZIP`(또는 [needs-car-test.zip](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/archive/refs/heads/needs-car-test.zip))으로 받으세요.
+- **받는 곳** [GitHub Releases](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/releases)에서 원하는 프리릴리즈의 전체 ZIP을 받으세요.
 - 해시 대조·`cp-appupgrade.log`/`diag-logs.txt` 확인·로그 판정·복구 리허설은 **[설치·복구 매뉴얼](docs/install-and-recovery-manual.md)**을 그대로 따라갑니다.
 
 <details>
@@ -100,7 +100,7 @@
 <summary>🛠️ 설치 방법 상세 (5단계 · 약 3분)</summary>
 
 ### 1단계. 패치 파일 내려받기
-* GitHub `nu4ddi4/genesis-dh-carplay-androidauto`에서 브랜치가 `main`으로 보이면 **`needs-car-test`** 로 바꾼 뒤, 초록색 **`<> Code`** → **`Download ZIP`** 을 클릭해 내려받습니다. *(이 fork에는 Releases가 없고 기본 브랜치 `main`은 업스트림 R1.1.1 원본이라, 브랜치를 바꾸지 않으면 구버전이 받아집니다. 같은 ZIP: [needs-car-test.zip](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/archive/refs/heads/needs-car-test.zip))*
+* 릴리즈의 Assets에서 `Genesis_DH_CarPlay_AA_*.zip`을 내려받습니다. 루트 `VERSION`과 패쳐 상단은 배포 태그를 표시합니다. 차량 완료 배너의 `AA engine`은 `AA_INSTALL/VERSION`의 엔진 빌드로, 이번 패키지에서도 R1.1.2 (v8.4)입니다.
 * 내려받은 압축 파일(`.zip`)을 **바탕화면**에 압축 풀기
 
 ### 2단계. 차량 내비 SD카드 PC에 꽂기
@@ -195,7 +195,7 @@
 > [!TIP]
 > **⏪ 이전 버전으로 되돌리기 / 완전 순정 복원 (`recover`)**
 > * **업스트림 원본(구버전)으로 롤백**: 업스트림 `PAPA-H`의 **[전체 릴리즈 목록](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases)**(예: [`R1.0.1`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.1) · [`R1.0.0`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.0))에서 원하는 버전의 ZIP(평탄 구조 — `DH-Patcher.cmd`가 루트)을 받아 `DH-Patcher.cmd` → **`1`** 실행 후, 차량에서 **`업데이트` 1회** 누르면 즉시 해당 버전으로 돌아갑니다. *(이 fork의 `needs-car-test` 수정·`recover` 보강은 들어 있지 않은 업스트림 원본입니다)*
-> * **완전 순정 복원 (`recover`)**: 이 저장소 `needs-car-test`의 **[`recover\` 폴더](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/tree/needs-car-test/recover)**(`legacy\Patch-Recover-SD.cmd`·`patch-recover-sd.ps1`·`AppUpgrade`)를 통째로 받아 **`legacy\Patch-Recover-SD.cmd`** 를 실행(또는 `recover\AppUpgrade` 1개만 SD 최상위에 복사)한 뒤 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`를 1회** 누르면 차량 내부(`/rw_data`, `myip.sh`)와 SD카드 패치 파일이 모두 제거되어 **100% 공장 순정 상태**로 돌아갑니다. *(복원 전 기존 로그는 `DH_LOGS\`에 자동 보존)* 저장소 ZIP을 통째로 푼 경우에는 **`DH-Patcher.cmd` → `2`** 만으로도 같은 완전 복원(내부 동봉 `recover\AppUpgrade` 배치)이 됩니다. *(업스트림 `PAPA-H`의 `recover` 릴리즈 `Genesis_DH_Recover_Stock.zip`은 구버전이라 훅 손상 복원·`AppUpgrade.stock.bak` 되돌리기 같은 최신 복원 보강이 없으므로 쓰지 마세요)*
+> * **완전 순정 복원 (`recover`)**: 이 저장소 `needs-car-test`의 **[`recover\` 폴더](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/tree/needs-car-test/recover)**(`legacy\Patch-Recover-SD.cmd`·`patch-recover-sd.ps1`·`AppUpgrade`)를 통째로 받아 **`legacy\Patch-Recover-SD.cmd`** 를 실행(또는 `recover\AppUpgrade` 1개만 SD 최상위에 복사)한 뒤 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`를 1회** 누르면 차량 내부(`/rw_data`, `myip.sh`)와 SD카드 패치 파일이 모두 제거되어 **100% 공장 순정 상태**로 돌아갑니다. *(복원 전 기존 로그는 `DH_LOGS\`에 자동 보존)* 저장소 ZIP을 통째로 푼 경우에는 **`DH-Patcher.cmd` → `4`** 만으로도 같은 완전 복원(내부 동봉 `recover\AppUpgrade` 배치)이 됩니다. *(업스트림 `PAPA-H`의 `recover` 릴리즈 `Genesis_DH_Recover_Stock.zip`은 구버전이라 훅 손상 복원·`AppUpgrade.stock.bak` 되돌리기 같은 최신 복원 보강이 없으므로 쓰지 마세요)*
 
 </details>
 

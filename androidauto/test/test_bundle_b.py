@@ -394,7 +394,8 @@ class CarFeedback(unittest.TestCase):
         self.assertTrue(g['video_exit_now'](1, 0))
         self.assertFalse(g['video_exit_now'](1, 100))
         self.assertFalse(g['video_exit_now'](0, 100))
-        ep = dict(start=10, cls='AppBtPhone', since=10)
+        ep = dict(start=10, cls='AppBtPhone', since=10, kind='phone',
+                  origin='AppBtPhone', prev_stock_cls='AppHomeMenu')
         decide = g['phone_decision']
         for now, cls, hint, cancel, away, result in [
                 (15, 'AppBtPhone', 12, False, False, 'wait'),
@@ -411,6 +412,78 @@ class CarFeedback(unittest.TestCase):
             self.assertIn(token, source)
         self.assertNotIn('obs_logs < 200', source)
 
+    def test_overlay_return(self):
+        source = (CAR / 'dh-ui.py').read_text()
+        g = {}
+        exec(extract(source, 'PHONE_CLASSES =', 'def main():'), g)
+        decide = g['phone_decision']
+        self.assertFalse(g['message_popup']('AppSettings'))
+        self.assertTrue(g['message_popup']('AppBtMessage'))
+        for prev in ('AppNavi', 'AppHomeMenu'):
+            for origin, kind, delay, result in [('AppBtPhone', 'phone', 3, 'away'),
+                                                 ('AppSMS', 'popup', 1, 'popup')]:
+                ep = dict(start=1, cls=origin, since=1, kind=kind, origin=origin,
+                          prev_stock_cls=prev)
+                self.assertEqual(decide(ep, 8, prev, 0, False, True), 'wait')
+                self.assertEqual(decide(ep, 8+delay, prev, 0, False, True), result)
+                self.assertEqual(decide(ep, 8+delay, prev, 0, True, True), 'cancel')
+                self.assertEqual(decide(ep, 12, 'AppSettings', 0, False, True), 'cancel')
+                self.assertEqual(decide(ep, 13, origin, 11, False, True), 'wait')
+                if kind == 'popup':
+                    self.assertEqual(decide(ep, 32, prev, 0, False, True), 'cancel')
+
+    def test_dial_grab(self):
+        import threading
+        from unittest.mock import Mock
+        src = (CAR / 'dh-ui.py').read_text()
+        g = dict(threading=threading, fcntl=Mock(), EVIOCGRAB=1, log=Mock(),
+                 state={'ui_shown': False}, wake_touch=Mock())
+        exec(extract(src, '_dial_lock =', 'def _on_sig('), g)
+        name = 'LGE IVI MICOM Dial Encoders'
+        self.assertTrue(g['dial_only'](name, '0', '2'))
+        for fields in [(name, '1 0', '2'), (name, '0', '3'), ('Hard Keys', '0', '2')]:
+            self.assertFalse(g['dial_only'](*fields))
+        g['_dial']['fd'] = 7
+        for shown in (True, True, False):
+            g['set_ui_shown'](shown)
+        self.assertEqual([c.args for c in g['fcntl'].ioctl.call_args_list], [(7,1,1), (7,1,0)])
+        self.assertFalse(g['_dial']['held'])
+
+    def test_x_tilt_conflict_and_release(self):
+        from unittest.mock import Mock
+        src = (CAR / 'dh-ui.py').read_text()
+        x = Mock()
+        err = {}
+        def request(dpy, key, mod, *args):
+            err['code'] = 10 if key == 83 else 0
+        x.XGrabKey.side_effect = request
+        g = dict(MODE='aa', state={'dis_obs_ready': True}, xerr_state=err,
+                 libx=x, dpy=0, root=1, log=Mock(), sys=__import__('sys'))
+        exec(extract(src, 'PHONE_CLASSES =', 'def main():'), g)
+        exec(textwrap.dedent(extract(src, '    DIS_X11_KEYCODES =', '    def note_dis_keypress')), g)
+        g['set_dis_xgrab'](True)
+        self.assertEqual(set(g['state']['tilt_owned']), {90,44,85,88,80})
+        self.assertEqual(set(c.args[1]-8 for c in x.XGrabKey.call_args_list), {82,36,75,77,80,72})
+        g['set_dis_xgrab'](False)
+        self.assertFalse(g['grabbed_dis_kcs'])
+        x.XUngrabKeyboard.assert_called_once()
+
+    def test_shared_stop_deadline(self):
+        src = (CP_CAR / 'AppUpgrade').read_text()
+        script = extract(src, 'stop_queued() {', '# Safely stop verified')
+        script += """
+STOP_SET="11:111 22:222 33:333"
+log() { echo "$*"; }
+sleep() { echo tick; }
+same_alive() { return 0; }
+sig_if_same() { echo "$2 $1"; }
+stop_queued
+"""
+        out = subprocess.check_output(['dash', '-c', script], text=True).splitlines()
+        self.assertEqual(out[:5], ['TERM 11:111', 'TERM 22:222', 'TERM 33:333', 'tick', 'tick'])
+        self.assertEqual(out.count('tick'), 2)
+        self.assertIn('KILL 33:333', out)
+
     def test_hud_arbitration(self):
         from types import SimpleNamespace
         source = (CAR / 'aa-hud.py').read_text()
@@ -420,6 +493,12 @@ class CarFeedback(unittest.TestCase):
         self.assertTrue(g['idle_clear_due'](True, 10, 1811))
         self.assertEqual(g['MEDIA_PAUSE_CLEAR_S'], 600)
         self.assertEqual(g['IGNORE_B0'], {8})
+        self.assertTrue(g['cluster_ignored'](0x12, 'ch0x10'))
+        for code in (0x41, 0x71, 0x74, 0x72, 0x73):
+            self.assertFalse(g['cluster_ignored'](code, 'ch0x10'))
+        self.assertFalse(g['cluster_ignored'](0x12, 'unknown'))
+        g['IGNORE_CONFIG'] = '0x08'
+        self.assertFalse(g['cluster_ignored'](0x12, 'ch0x10'))
         self.assertEqual(g['ignored_sources']('0x08,0x12'), {8, 18})
         self.assertIn('turn waiting dist', source)
         block = extract(source, '            if cid == 0x0114 and dlc == 8:', '            if cid == 0x0115')

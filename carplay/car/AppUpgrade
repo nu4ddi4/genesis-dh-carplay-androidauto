@@ -36,7 +36,7 @@ same_alive() {
   _p=${_tok%%:*}; _st=${_tok#*:}
   [ -n "$_p" ] && [ -r "/proc/$_p/stat" ] || return 1
   if [ -n "$_st" ] && [ "$_st" != "$_p" ]; then
-    _cur=$(awk 'BEGIN{f=ARGV[1]; if((getline l < f)>0){i=0; pos=1; rem=l; while((k=index(rem,") "))>0){i=pos+k-1; pos=i+2; rem=substr(l,pos)} if(i>0){split(rem,a," "); print a[20]}} close(f); ARGC=1}' "/proc/$_p/stat" 2>/dev/null)
+    _cur=$(awk 'BEGIN{f=ARGV[1]; if((getline l < f)>0){i=0; pos=1; rem=l; while((k=index(rem,") "))>0){i=pos+k-1; pos=i+2; rem=substr(l,pos)} if(i>0){split(rem,a," "); if (a[1] != "Z") print a[20]}} close(f); ARGC=1}' "/proc/$_p/stat" 2>/dev/null)
     [ "$_cur" = "$_st" ] || return 1
   fi
   kill -0 "$_p" 2>/dev/null
@@ -44,8 +44,9 @@ same_alive() {
 sig_if_same() {
   same_alive "$1" && kill -"$2" "${1%%:*}" 2>/dev/null
 }
-# Kill a process and all its descendants safely in Wheezy mawk (BEGIN getline/close + starttime check)
-kill_tree() {
+# Snapshot descendants before stopping their supervisors. Share one TERM
+# deadline across all trees and preserve PID/starttime checks for every signal.
+queue_tree() {
   ROOT_PID="$1"
   [ -n "$ROOT_PID" ] || return 0
   kill -0 "$ROOT_PID" 2>/dev/null || return 0
@@ -88,16 +89,27 @@ kill_tree() {
       print out
     }
   ' /proc/[0-9]*/stat 2>/dev/null)
-  [ -n "$ALL" ] || ALL="$ROOT_PID:"
-  for tok in $ALL; do sig_if_same "$tok" TERM; done
-  w=0
-  while [ $w -lt 4 ]; do
-    alive=0
-    for tok in $ALL; do same_alive "$tok" && alive=1; done
-    [ "$alive" = 0 ] && break
-    sleep 1; w=$((w + 1))
+  for tok in $ALL; do
+    case " $STOP_SET " in *" $tok "*) ;; *) STOP_SET="$STOP_SET $tok" ;; esac
   done
-  for tok in $ALL; do sig_if_same "$tok" KILL; done
+}
+
+stop_queued() {
+  for tok in $STOP_SET; do sig_if_same "$tok" TERM; done
+  w=0
+  while [ "$w" -lt 2 ]; do
+    alive=0
+    for tok in $STOP_SET; do
+      if same_alive "$tok"; then alive=1; break; fi
+    done
+    [ "$alive" = 0 ] && break
+    sleep 1
+    w=$((w + 1))
+  done
+  for tok in $STOP_SET; do
+    if sig_if_same "$tok" KILL; then log "stop_existing forced pid=${tok%%:*}"; fi
+  done
+  log "stop_existing processes stopped wait=${w}s"
 }
 
 # Safely stop verified supervisor PID file (checks /proc/$P/cmdline before killing)
@@ -109,20 +121,23 @@ stop_pidfile() {
     ''|*[!0-9]*) rm -f "$PF"; return 0 ;;
   esac
   if [ -r "/proc/$P/cmdline" ] && tr '\0' ' ' < "/proc/$P/cmdline" 2>/dev/null | grep -q "$PAT"; then
-    kill_tree "$P"
+    queue_tree "$P"
   fi
   rm -f "$PF"
 }
 
 stop_existing() {
+  STOP_SET=""
+  log "stop_existing begin"
   stop_pidfile /tmp/dhcp-start.pid 'start-cp\.sh'
   stop_pidfile /tmp/aahu-start.pid 'start-aa\.sh'
   stop_pidfile /tmp/imirror-start.pid 'start-im\.sh'
   for p in dhcp aahu imirror; do
     for pid in $(pidof "$p" 2>/dev/null); do
-      kill_tree "$pid"
+      queue_tree "$pid"
     done
   done
+  stop_queued
   # Restore AppNavi priority safely: NEVER send SIGCONT unless literally in stopped 'T' state (legacy v7.10)!
   if [ -s /tmp/dh-navi-paused ]; then
     read np up < /tmp/dh-navi-paused 2>/dev/null || true
@@ -469,6 +484,7 @@ if [ -n "$LOGSD" ]; then save_car_logs; else log "logsave failed: SD not writabl
 
 # Stop any running old supervisors/daemons BEFORE overwriting scripts on disk
 stop_existing
+log "stop_existing complete"
 
 INSTALLED=0
 FAIL=0
@@ -567,7 +583,7 @@ if [ "$FAIL" = 0 ]; then
   VER=$(cat /rw_data/aahu/VERSION 2>/dev/null || echo "R1.1.0")
   log "done"
   restore_sd_ro
-  show_banner 1 "DH CarPlay + AA PATCH INSTALLED OK!" "Build: $VER"
+  show_banner 1 "DH CarPlay + AA PATCH INSTALLED OK!" "AA engine (not package): $VER"
   exit 0
 else
   log "one or more bundles FAILED"
