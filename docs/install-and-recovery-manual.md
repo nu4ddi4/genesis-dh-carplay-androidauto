@@ -11,7 +11,7 @@
 | 실차 기능 확인 | **[실차 기능 테스트 체크리스트](car-feature-checklist.md)** — 조수석에서 하나씩 탭하며 보는 기능 체크리스트 |
 | 이전 기준 | `361e344` 기준 체크리스트 → 달라진 점은 맨 아래 |
 
-> **`dist/`는 쓰지 않는다.** `androidauto/car/dist/DEPRECATED.txt`(AA)·`carplay/car/dist/DEPRECATED.txt`(CP)가 붙었고 내용은 2026-12-22 구버전(`oem-v7.3` / `oem-v6.2`) 그대로다. 페이로드 정본은 **`sd_patch/payload/` 하나뿐**. `androidauto/car` 소스 폴더도 SD에 직접 넣지 말고 `Patch-SD.cmd`로만.
+> **`dist/`는 쓰지 않는다.** `androidauto/car/dist/DEPRECATED.txt`(AA)·`carplay/car/dist/DEPRECATED.txt`(CP)가 붙었고 내용은 2026-12-22 구버전(`oem-v7.3` / `oem-v6.2`) 그대로다. 페이로드 정본은 **`sd_patch/payload/` 하나뿐**. `androidauto/car` 소스 폴더도 SD에 직접 넣지 말고 `DH-Patcher.cmd`로만.
 
 ## 핵심 지문 (6d81d5e — PC에서 대조)
 
@@ -46,8 +46,8 @@
 - [ ] **payload가 6d81d5e인지 확인**: `sd_patch\payload\AA_INSTALL\aahu` MD5 `c27a66ba5c7116f3e13cb20e49521065`, `VERSION`이 `aahu 2026-12-29 R1.1.2 (v8.4)`인지 위 표와 대조(`certutil -hashfile <파일> MD5` 또는 PowerShell `Get-FileHash -Algorithm MD5`). **`dist\`·`androidauto\car`·`carplay\car`에서 복사 금지.**
 - [ ] **원본 SD 백업**: 차에서 쓰던 순정 내비 SD를 PC에 꽂아 루트 전체를 PC의 다른 폴더에 복사해 둔다(지도 용량 때문에 오래 걸리면 최소 `.lge.upgrade.xml`, `GENESIS_DH_2014_DIS_Bluelink.ver`, `AppUpgrade` 3파일만이라도). 원본 SD 카드와 패치 SD를 물리적으로 구분(라벨·스티커).
 - [ ] **2014 DH 순정 카드 3파일 대조**: SD 루트에 `.lge.upgrade.xml`, `GENESIS_DH_2014_DIS_Bluelink.ver`, `Bin\AppNavi`가 있는지. `Patch-SD`는 앞의 두 개를 SD 식별로 보고, `Patch-Recover-SD`는 3개 모두 확인한다(없으면 경고 → 다른 카드면 중단).
-- [ ] **복구 SD 분리 권장**: 빈 SD 하나(또는 최소 PC의 다른 폴더)에 `recover\Patch-Recover-SD.cmd`와 같은 폴더의 `recover\AppUpgrade`를 준비해 둔다. 패치 SD와 같은 카드에 섞지 않는다. `Patch-SD [2]`를 쓰려면 `sd_patch`와 `recover`가 같은 상위 폴더에 있는 압축 해제 그대로의 구조여야 한다.
-- [ ] **패치 적용**: `sd_patch\Patch-SD.cmd` → **`1`** (`[1] CarPlay + Android Auto 패치 적용 (추천)`). `[OK]` 여러 줄, `AppUpgrade.stock.bak`(순정 ELF) 생성(또는 기존 백업 보존), 끝에 **`>>> 검증 결과: SD카드 패치 정상 (PASS) <<<`** 확인. 이어서 `Patch-SD.cmd` → **`3`** (`[3] SD카드 패치 상태 / 파티션 / MD5 무결성 점검만 하기`) → `PASS` 한 번 더 확인. 기존 `aahu.conf`·`disable-*`·`enable-*`는 보존된다.
+- [ ] **복구 SD 분리 권장**: 빈 SD 하나(또는 최소 PC의 다른 폴더)에 `recover\legacy\Patch-Recover-SD.cmd`와 같은 폴더의 `recover\AppUpgrade`를 준비해 둔다. 패치 SD와 같은 카드에 섞지 않는다. `DH-Patcher.cmd [4]`를 쓰려면 `sd_patch`와 `recover`가 같은 상위 폴더에 있는 압축 해제 그대로의 구조여야 한다.
+- [ ] **패치 적용**: `DH-Patcher.cmd` → **`1`** (`[1] CarPlay + Android Auto 패치 적용 (추천)`). `[OK]` 여러 줄, `AppUpgrade.stock.bak`(순정 ELF) 생성(또는 기존 백업 보존), 끝에 **`>>> 검증 결과: SD카드 패치 정상 (PASS) <<<`** 확인. 이어서 `DH-Patcher.cmd` → **`2`** (`[2] SD카드 패치 상태 / 파티션 / MD5 무결성 점검만 하기`) → `PASS` 한 번 더 확인. 기존 `aahu.conf`·`disable-*`·`enable-*`는 보존된다.
 - [ ] **기본 설정 유지(건드리지 않기)**: `AAHU_MIX_TAIL_MS` 미설정(=200 ms, `action=default`), `AAHU_HUD_TX` 기본(1), `disable-hud`·`disable-navi-mute`·`enable-vaapi`·`enable-mixvideo` 같은 킬/옵트인 파일 없음. 클램프를 따로 시험할 때만 SD `AA_INSTALL\aahu.conf`(UTF-8)에 `AAHU_MIX_TAIL_MS=0`(→20 ms clamp) / `=abc`(→200 ms invalid) / `=1500`(→1000 ms clamp) 한 줄을 넣고, 시험 후 지운다.
 - [ ] **비상 스위치 기억**: AA가 폭주하면 SD `AA_INSTALL\`에 빈 파일 `disable`를 두고 재시동 → `start-aa.sh`가 아예 안 뜬다(순정 기능만 동작, `off() { [ -e "$D/disable" ] || [ -e /navi/AA_INSTALL/disable ]; }`). 이 파일은 [업데이트]를 다시 해도 지워지지 않는다(M4). **정상 테스트 중에는 만들지 않는다.**
 - [ ] Windows에서 **하드웨어 안전하게 제거** 후 SD 분리.
@@ -80,8 +80,8 @@
 
 1. 주차 후 시동 ON, SD를 꽂은 상태에서 **`홈 > 설정 > 시스템 정보 > 업데이트` 1회**(같은 payload SD). AppUpgrade가 시작 시점에 `/rw_data` 로그를 SD로 복사한다 — `DH_LOGS\op-latest.log`·`op-prev.log`·`bus-diag-*.log`, `diag-logs.txt` 새 스냅샷(`--- /rw_data/aahu/video-mode.log ---`, `--- AA mix config (latest) ---`, `--- myip.sh ---`에 이제 훅이 보임). 같은 번들을 다시 설치하고 AA를 재시작하는 것은 정상이다.
 2. 시동 OFF, SD 뽑기.
-3. PC에서 `sd_patch\Collect-Logs.cmd` 더블클릭(자동 감지 실패 시 `Collect-Logs.cmd E:`). 바탕화면에 `DH_Logs_<날짜>.zip` 생성 + 콘솔에 리포트 출력. ZIP 안에 `diagnostics.txt`·`coverage.txt`.
-4. 다시 보기: `sd_patch\Check-Logs.cmd "DH_Logs_….zip"` (인자 없으면 파일 선택 창, ZIP을 끌어다 놓아도 됨).
+3. PC에서 루트 `DH-Patcher.cmd`의 [3]을 선택하면 `DH_Logs_<날짜>.zip`에 diagnostics.txt와 coverage.txt가 저장됩니다.
+4. 다시 보기: `sd_patch\legacy\Check-Logs.cmd "DH_Logs_….zip"` (인자 없으면 파일 선택 창, ZIP을 끌어다 놓아도 됨).
 
 ### 리포트 읽는 법 (6d81d5e)
 
@@ -126,8 +126,8 @@
 ## [3] 복구 리허설
 
 - [ ] **복구 SD 준비 (둘 중 하나)**
-  - **A (권장)**: `sd_patch`와 같은 상위 폴더에 `recover\`가 있는 상태에서 `Patch-SD.cmd` → **`2`** (`[2] 완전 순정 복원 (SD카드 + 차량 내부 — 차량 [업데이트] 1회 필요)`). `완전 복원용 recover/AppUpgrade 배치 완료 (<MD5>)` + `차량 완전 순정 복원 SD 준비 완료 (SD 패치 폴더 정리됨)` 확인. SD에서 `AA_INSTALL`·`CP_INSTALL`·`IM_INSTALL`·`cp-appupgrade.log`·`dh-hwinfo.log`·`diag-logs.txt`·`diag-logs.txt.old`·`AppUpgrade.previous`·`AppUpgrade.new-*`가 지워지고, SD 루트 `AppUpgrade`(복구 스크립트)와 `DH_LOGS\`·`AppUpgrade.stock.bak`은 남는다. `recover\`가 없으면 SD만 순정으로 돌아가고 차량은 패치 상태로 남는다 — `SD카드만 순정 복원 완료 (차량 내부는 아직 패치 상태!)` 경고가 뜨면 이 SD로 복구하지 말 것.
-  - **B (전용 복구 SD)**: 별도 SD에 `recover\Patch-Recover-SD.cmd` 실행 → SD 루트에 `AppUpgrade` 1개 배치(`[PASS] 순정 복원 SD카드 준비 완료!`). 패치 SD와 분리.
+  - **A (권장)**: `sd_patch`와 같은 상위 폴더에 `recover\`가 있는 상태에서 `DH-Patcher.cmd` → **`4`** (`[4] 완전 순정 복원 (SD카드 + 차량 내부 — 차량 [업데이트] 1회 필요)`). `완전 복원용 recover/AppUpgrade 배치 완료 (<MD5>)` + `차량 완전 순정 복원 SD 준비 완료 (SD 패치 폴더 정리됨)` 확인. SD에서 `AA_INSTALL`·`CP_INSTALL`·`IM_INSTALL`·`cp-appupgrade.log`·`dh-hwinfo.log`·`diag-logs.txt`·`diag-logs.txt.old`·`AppUpgrade.previous`·`AppUpgrade.new-*`가 지워지고, SD 루트 `AppUpgrade`(복구 스크립트)와 `DH_LOGS\`·`AppUpgrade.stock.bak`은 남는다. 복원 파일이 없으면 런처가 작업을 중단한다.
+  - **B (전용 복구 SD)**: 별도 SD에 `recover\legacy\Patch-Recover-SD.cmd` 실행 → SD 루트에 `AppUpgrade` 1개 배치(`[PASS] 순정 복원 SD카드 준비 완료!`). 패치 SD와 분리.
 - [ ] SD를 꽂고 시동 ON → **`홈 > 설정 > 시스템 정보 > 업데이트` 1회.**
 - [ ] **초록 배너** **`DH FACTORY STOCK RESTORED OK!`** / `All AA/CarPlay patch files removed. Please reboot.` → 재시동 → 순정 홈·내비·라디오·후방카메라 정상, AA 아이콘 없음. 성공.
 - [ ] **빨간 배너**가 뜰 때:
@@ -135,8 +135,8 @@
   - `STOCK RESTORE PARTIAL - SD CLEANUP FAILED` / `RECOVERY BACKUP FAILED` / `STATUS WRITE FAILED` / `SD REMOUNT FAILED` → **차량 내부는 이미 순정**, SD 마무리만 실패. `DH_LOGS\dh-recover.log`에 `internal cleanup complete: patch files and myip.sh hooks removed (vehicle is stock)`, `NOTE: internal cleanup already succeeded (vehicle is stock); only SD card finishing failed: <사유>`, `=== Factory Stock Recovery PARTIAL - <사유> (INTERNAL OK - SD RETRY) ===`, `reported upgrade_fail marker (upgrade_pass removed)`가 남는다. SD 쓰기 상태(잠금·용량)를 고치고 **같은 SD로 [업데이트] 한 번 더** → `=== Factory Stock Recovery COMPLETE - rebooting returns to stock ===` + 초록 배너. (배너 1번째 줄과 로그 PARTIAL 제목에만 `(INTERNAL OK - SD RETRY)`가 붙고, 배너 2번째 줄은 `Vehicle is stock; fix SD and retry Update.` 등으로 나온다.) 복구 스크립트는 재시도용으로 SD에 다시 놓인다.
   - M5: 훅 마커가 손상됐으면 `hook markers damaged - restored myip.sh from /rw_data/…/myip.sh.before-aa` 등으로 백업에서 `myip.sh`를 복원한다(백업이 `sh -n`을 통과 못 하면 `WARNING: backup … failed sh -n - skipping` 후 PARTIAL).
 - [ ] **`.stock.bak` 복원 동작 (M6)**: 복구가 끝나면 `AppUpgrade.stock.bak`이 비어 있지 않은 ELF일 때 SD 루트 `AppUpgrade` 자리로 되돌리고 `.stock.bak`을 정리한다 → 로그 `restored stock AppUpgrade from AppUpgrade.stock.bak`, `removed SD patch artifact: <SD>/AppUpgrade.stock.bak`. `.stock.bak`이 없으면 그냥 넘어가고, **비어 있거나 ELF가 아니면** `WARNING: … is empty or not an ELF - kept intact (not restored, not deleted)`만 남기고 지우지 않는다(복구 실패 아님).
-- [ ] **복구 로그 확인(원하면 PC에서)**: `Collect-Logs.cmd` → `Check-Logs.cmd` 리포트의 `[DH_LOGS_dh-recover.log]`에 `[SEEN] 순정 복구  마지막 복구 기록 기준` (또는 `[WARN]` → `PARTIAL`/`ERROR:`/`WARNING:` 줄 확인. `WARNING: could not chown/chmod … (continuing)`만 있어도 WARN으로 뜨니 원문을 본다). 복구 전 로그는 `DH_LOGS\*.pre-recover`로 보존된다.
-- [ ] 복구 리허설 후 다시 시험할 거면 [0]의 `Patch-SD [1]` → [1]의 `[업데이트]`를 반복한다(복구 성공 시 SD 루트 `AppUpgrade`는 순정 ELF로 돌아가 있고 `.stock.bak`은 없으므로, 다시 [1]하면 순정 ELF가 새 `.stock.bak`으로 백업된다).
+- [ ] **복구 로그 확인(원하면 PC에서)**: `DH-Patcher.cmd [3]` → `sd_patch\legacy\Check-Logs.cmd` 리포트의 `[DH_LOGS_dh-recover.log]`에 `[SEEN] 순정 복구  마지막 복구 기록 기준` (또는 `[WARN]` → `PARTIAL`/`ERROR:`/`WARNING:` 줄 확인. `WARNING: could not chown/chmod … (continuing)`만 있어도 WARN으로 뜨니 원문을 본다). 복구 전 로그는 `DH_LOGS\*.pre-recover`로 보존된다.
+- [ ] 복구 리허설 후 다시 시험할 거면 [0]의 `DH-Patcher.cmd [1]` → [1]의 `[업데이트]`를 반복한다(복구 성공 시 SD 루트 `AppUpgrade`는 순정 ELF로 돌아가 있고 `.stock.bak`은 없으므로, 다시 [1]하면 순정 ELF가 새 `.stock.bak`으로 백업된다).
 
 ---
 

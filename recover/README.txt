@@ -8,7 +8,7 @@
 
 [사용 방법 - 3단계]
 1. 차량 내비게이션 SD카드를 PC에 꽂고,
-   Patch-Recover-SD.cmd 를 더블클릭해 실행합니다.
+   legacy\Patch-Recover-SD.cmd 를 더블클릭해 실행합니다.
    (또는 AppUpgrade 파일 1개만 SD카드 최상위 폴더에 직접 복사해도 됩니다.)
    - SD 식별 파일(.lge.upgrade.xml / GENESIS_DH_2014_DIS_Bluelink.ver / Bin\AppNavi)과
      MBR/FAT 파티션을 확인합니다. 확인에 경고가 있으면 대문자 YES 를 입력해야 진행됩니다.

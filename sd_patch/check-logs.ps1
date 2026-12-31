@@ -14,7 +14,7 @@ function Format-Result($Label, $Errors, $Observed, $Detail) {
 function Get-SnapshotReport([string]$Text) {
     $src = ''
     $tls = $failed = $fatal = $frames = $drops = $pair = $partial = $clear = $hudErr = 0
-    $mix = $lost = $sink = $route = $alsa = $prior = 0
+    $idleVoice = $mix = $lost = $sink = $route = $alsa = $prior = 0
     # Bundle B signals: B1 decoder recovery grace/drop/urgent pulse, B2 native TTL retry/legacy fallback,
     # B4 OEM route yield + guard TTL retry, B5 AAHU_MIX_TAIL_MS config + speaker mix on->off duration.
     $b1grace = $b1extend = $b1drop = $b1pulse = 0
@@ -130,6 +130,8 @@ function Get-SnapshotReport([string]$Text) {
             if ($line -match 'can0 TX .* failed|can0 unavailable|CANTP key=.* failed|micom D-Bus unavailable') { $hudErr++ }
             if ($line -match 'oem-route-active=1\b') { $b4hudOn++ }
             if ($line -match 'oem-route-active=0\b') { $b4hudOff++ }
+        } elseif ($src -eq 'voice' -and $line -match '^\s*(?:underrun!!!(?: \(at least [\d.]+ ms long\))?|aplay: playback:\d+: read error)\s*$') {
+            $idleVoice++
         } elseif ($src -in 'voice','prior' -and $line -match 'busy|EBUSY|underrun|broken pipe|error|failed|cannot open') {
             if ($src -eq 'prior') { $prior++ } else { $alsa++ }
         }
@@ -137,6 +139,7 @@ function Get-SnapshotReport([string]$Text) {
     Format-Result 'AA' ($failed+$fatal) $tls "TLS 연결 $tls / 협상 실패 $failed / 치명 오류 $fatal"
     Format-Result '영상' $drops $frames "프레임 수신 구간 $frames / 드롭 $drops"
     Format-Result 'HUD' ($partial+$hudErr) $pair "두 메시지 처리 $pair / 불완전 $partial / 해제 $clear / 통신 오류 $hudErr"
+    if ($idleVoice) { "[SEEN] 안내음 대기 추정 (underrun/read error) $idleVoice 줄" }
     Format-Result '안내음' ($lost+$sink+$route+$alsa) $mix "믹스 요청 $mix / 누락 $lost / 출력 오류 $sink / 경로 오류 $route / ALSA 오류 줄 $alsa"
     if ($prior) { "  [WARN] 이전 안내음 로그의 ALSA 오류 줄 $prior (현재 집계 제외)" }
     # Bundle B lines are only emitted when the collected logs contain Bundle B signals.
@@ -247,7 +250,7 @@ try {
         $report += "[$name]"
         $report += Get-LogReport $name $text
     }
-    if (!$found) { $report += '[UNKNOWN] 분석 가능한 로그가 없습니다. Collect-Logs.cmd로 생성한 ZIP인지 확인하세요.' }
+    if (!$found) { $report += '[UNKNOWN] 분석 가능한 로그가 없습니다. DH-Patcher.cmd [3]로 생성한 ZIP인지 확인하세요.' }
     $report
 } finally {
     if ($archive) { $archive.Dispose() }

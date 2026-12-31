@@ -386,5 +386,57 @@ class CSourceBalance(unittest.TestCase):
         self.assertEqual(stack, [], 'unclosed brackets: %r' % stack[:5])
 
 
+class CarFeedback(unittest.TestCase):
+    def test_phone_and_grace(self):
+        source = (CAR / 'dh-ui.py').read_text()
+        g = {}
+        exec(extract(source, 'PHONE_CLASSES =', 'def main():'), g)
+        self.assertTrue(g['video_exit_now'](1, 0))
+        self.assertFalse(g['video_exit_now'](1, 100))
+        self.assertFalse(g['video_exit_now'](0, 100))
+        ep = dict(start=10, cls='AppBtPhone', since=10)
+        decide = g['phone_decision']
+        for now, cls, hint, cancel, away, result in [
+                (15, 'AppBtPhone', 12, False, False, 'wait'),
+                (16, 'AppHomeMenu', 15, False, False, 'wait'),
+                (18.5, 'AppHomeMenu', 15, False, False, 'hint'),
+                (25, 'AppHomeMenu', 15, False, False, 'wait'),
+                (25, 'AppHomeMenu', 15, False, True, 'away'),
+                (25, 'AppHomeMenu', 22, True, False, 'cancel'),
+                (26, 'AppRadio', 22, False, False, 'cancel'),
+                (1210, 'AppHomeMenu', 1207, False, True, 'cancel')]:
+            self.assertEqual(decide(ep, now, cls, hint, cancel, away), result)
+        self.assertIn("'AppBtPhone'", extract(source, 'KNOWN_STOCK_CLASSES =', '])'))
+        for token in ('stock cls (idle)', 'obs_by_code', 'keyobs act', 'dis_absorbs=', 'trigger_deactivate cls='):
+            self.assertIn(token, source)
+        self.assertNotIn('obs_logs < 200', source)
+
+    def test_hud_arbitration(self):
+        from types import SimpleNamespace
+        source = (CAR / 'aa-hud.py').read_text()
+        g = {'os': SimpleNamespace(environ={})}
+        exec(extract(source, 'def bounded_seconds', 'OEM_SEARCH_PAUSE_S ='), g)
+        self.assertFalse(g['idle_clear_due'](False, 10, 311))
+        self.assertTrue(g['idle_clear_due'](True, 10, 1811))
+        self.assertEqual(g['MEDIA_PAUSE_CLEAR_S'], 600)
+        self.assertEqual(g['IGNORE_B0'], {8})
+        self.assertEqual(g['ignored_sources']('0x08,0x12'), {8, 18})
+        self.assertIn('turn waiting dist', source)
+        block = extract(source, '            if cid == 0x0114 and dlc == 8:', '            if cid == 0x0115')
+        logs = []
+        tx = SimpleNamespace(observed_b0=-1, src_check=0, observed_src=None,
+                             media_tx_active=True, media_yield_until=0, stock_0114_ts=0,
+                             last_can_bytes={}, last_cantp_bytes={})
+        g.update(self=tx, cid=0x114, dlc=8, audio_source=lambda: 'unknown', log=logs.append,
+                 binascii=SimpleNamespace(hexlify=lambda data: 'raw'))
+        for now, code, until, stamp in [(1, 8, 0, 0), (2, 0x12, 32, 2), (12, 0x12, 32, 2),
+                                         (13, 8, 32, 2), (14, 0x41, 44, 14), (15, 0x61, 44, 14)]:
+            g.update(now=now, data=chr(code)*8)
+            exec('for _ in range(1):\n' + block, g)
+            self.assertEqual((tx.media_yield_until, tx.stock_0114_ts), (until, stamp))
+            self.assertEqual(tx.media_tx_active, not until)
+        self.assertIn('src=unknown', logs[0])
+
+
 if __name__ == '__main__':
     unittest.main()

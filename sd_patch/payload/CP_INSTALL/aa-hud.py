@@ -66,7 +66,41 @@ MARQUEE_HOLD_END = 2.0
 CANTP_PACE_S = 0.26
 F4_RECONFIRM_S = 1.5
 F4_KEEPALIVE_S = 15.0
-MEDIA_PAUSE_CLEAR_S = 60.0
+
+
+def bounded_seconds(key, default, lo, hi):
+    try:
+        return min(hi, max(lo, int(os.environ.get(key, default))))
+    except ValueError:
+        return default
+
+
+def ignored_sources(value):
+    try:
+        codes = set(int(t.strip(), 0) for t in value.split(','))
+        if all(0 <= code <= 255 for code in codes):
+            return codes
+    except ValueError:
+        pass
+    return set([0x08])
+
+
+def audio_source():
+    try:
+        with open('/tmp/dh-audio-src.state') as f:
+            parts = dict(t.split('=', 1) for t in f.readline(128).split())
+        return 'ch0x%02x' % (int(parts['ch'], 0) & 255)
+    except (IOError, ValueError, KeyError):
+        return 'unknown'
+
+
+def idle_clear_due(stopped, last, now):
+    return stopped and last > 0.0 and now - last >= HUD_IDLE_CLEAR_S
+
+
+HUD_IDLE_CLEAR_S = bounded_seconds('AAHU_HUD_IDLE_CLEAR_S', 1800, 60, 7200)
+MEDIA_PAUSE_CLEAR_S = bounded_seconds('AAHU_MEDIA_PAUSE_CLEAR_S', 600, 30, 3600)
+IGNORE_B0 = ignored_sources(os.environ.get('AAHU_CLUSTER_YIELD_IGNORE_B0', '0x08'))
 OEM_SEARCH_PAUSE_S = 20.0
 INACTIVE_DEBOUNCE_S = 0.40
 
@@ -541,6 +575,10 @@ class HudTransmitter(object):
         # Cluster iPod media (0x0114 + 0x048F) state & zero-flicker stock 0x0114 arbitration
         self.media_tx_active = False
         self.last_media_0114_ts = 0.0
+        self.stock_last_seen = 0.0
+        self.observed_b0 = -1
+        self.observed_src = None
+        self.src_check = 0.0
         self.stock_0114_frame = None
         self.stock_0114_b0 = -1
         self.stock_0114_ts = 0.0
@@ -605,15 +643,24 @@ class HudTransmitter(object):
             if cid == 0x0114 and dlc == 8:
                 b0 = ord(data[0])
                 if b0 != 0x61:
-                    prev_b0 = self.stock_0114_b0
+                    changed = self.observed_b0 != b0
+                    if changed or now >= self.src_check:
+                        src = audio_source()
+                        if changed or src != self.observed_src:
+                            log('stock 0x0114 observed b0=0x%02x raw=%s src=%s' %
+                                (b0, binascii.hexlify(data), src))
+                        self.observed_b0, self.observed_src = b0, src
+                        self.src_check = now + 1.0
+                    # Both yield and the passive takeover guard use the transition timestamp.
+                    if b0 in IGNORE_B0:
+                        continue
+                    if not changed and now - self.stock_last_seen < 30.0:
+                        self.stock_last_seen = now
+                        continue
+                    self.stock_last_seen = now
                     self.stock_0114_frame = data
                     self.stock_0114_b0 = b0
                     self.stock_0114_ts = now
-                    if prev_b0 != b0:
-                        log('stock 0x0114 observed b0=0x%02x raw=%s' % (b0, binascii.hexlify(data)))
-                    # Zero-flicker guard: ANY active stock 0x0114 (before playback, during playback,
-                    # OR while already yielded) extends the 30s yield and clears cached 0x48F so title
-                    # cleanly re-sends once stock stops transmitting!
                     if self.media_tx_active or (now < self.media_yield_until):
                         if now >= self.media_yield_until:
                             log('stock 0x0114 active (b0=0x%02x): yielding cluster media for 30s' % b0)
@@ -1130,8 +1177,8 @@ def main():
             now = time.time()
             tx.poll_stock_navi()
             tx.tick_f4_keepalive(now)
-            if tx.tx_active and last_event_ts > 0.0 and (now - last_event_ts >= 300.0):
-                tx.send_clear('300s idle timeout')
+            if tx.tx_active and idle_clear_due(nav_stopped, last_event_ts, now):
+                tx.send_clear('idle timeout %ds, nav_active=0' % HUD_IDLE_CLEAR_S)
                 pending_clear_ts = 0.0
                 pending_clear_reason = ''
                 pending_turn = None
@@ -1144,9 +1191,9 @@ def main():
                 reset_dist_state(dist_st)
                 last_event_ts = 0.0
 
-            # Clear cluster media if PAUSED for >= 60s so cluster never stays stuck on iPod
+            # Clear cluster media if PAUSED beyond the configured timeout so cluster never stays stuck on iPod
             if tx.media_tx_active and m_state == 3 and m_pause_ts > 0.0 and (now - m_pause_ts >= MEDIA_PAUSE_CLEAR_S):
-                tx.send_media_clear('60s pause timeout')
+                tx.send_media_clear('%ds pause timeout' % MEDIA_PAUSE_CLEAR_S)
                 m_last_114_sec = -1
 
             # Periodic 1s play-time tick + marquee scroll + post-arbitration title retry while PLAYING
@@ -1349,6 +1396,8 @@ def main():
                                 cur_mtype = mtype
                                 reset_dist_state(dist_st)
                                 log('lturn ev=%d side=%d -> mtype=%d road_len=%d' % (ev, side, mtype, len(road)))
+                            if not have_turn and not tx.tx_active:
+                                log('turn waiting dist (lturn mtype=%d)' % mtype)
                             cur_road = road
                             have_turn = True
                             last_event_ts = now

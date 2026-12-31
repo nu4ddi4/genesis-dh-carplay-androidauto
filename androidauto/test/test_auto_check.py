@@ -32,6 +32,16 @@ class AutoCheck(unittest.TestCase):
     def snapshot(self, aa, hud):
         return '--- /rw_data/aahu/aahu.log (tail 150) ---\n' + aa + '--- /rw_data/aahu/hud.log (tail 150) ---\n' + hud
 
+    def test_idle_voice(self):
+        log = self.snapshot(AA, HUD) + ('--- aa-voice-err (filtered) ---\n'
+              'underrun!!! (at least 125048.084 ms long)\naplay: playback:2510: read error\n')
+        report = self.analyze({'DH_LOGS_op-latest.log': log})
+        self.assertIn('ALSA 오류 줄 0', report)
+        self.assertIn('underrun/read error) 2', report)
+        report = self.analyze({'DH_LOGS_op-latest.log': log + 'cannot open: EBUSY\n'})
+        self.assertIn('[WARN] 안내음', report)
+        self.assertIn('ALSA 오류 줄 1', report)
+
     def test_seen(self):
         report = self.analyze({'DH_LOGS_op-latest.log': self.snapshot(AA, HUD)})
         self.assertEqual(report.count('[SEEN]'), 4)
@@ -306,7 +316,7 @@ class SafetyHardening(unittest.TestCase):
     def test_m2_failed_bundle_supervisor_not_launched(self):
         src = (ROOT / 'sd_patch/payload/AppUpgrade').read_text()
         block = src[src.index('INSTALLED=0\nFAIL=0\n'):
-                    src.index('# Show a 4-second on-screen X11 confirmation banner')]
+                    src.index('\nstop_progress\nif ')]
 
         def run(ok_cp, ok_aa):
             with tempfile.TemporaryDirectory() as tmp:
@@ -354,7 +364,7 @@ class SafetyHardening(unittest.TestCase):
         payload = (ROOT / 'sd_patch/payload/AppUpgrade').read_bytes()
         self.assertEqual(payload, (ROOT / 'carplay/car/AppUpgrade').read_bytes())
         src = payload.decode()
-        fn = src[src.index('restore_sd_ro() {'):src.index("trap 'restore_sd_ro'")]
+        fn = src[src.index('restore_sd_ro() {'):src.index("trap 'stop_progress; restore_sd_ro'")]
         self.assertNotIn('\n  sync\n', fn)  # the bare 'sync' whose result was ignored is gone
         for sync_rc, was_ro in ((1, 0), (0, 0), (1, 1)):
             with self.subTest(sync_rc=sync_rc, was_ro=was_ro), tempfile.TemporaryDirectory() as tmp:
@@ -457,6 +467,37 @@ class CleanupRegressions(unittest.TestCase):
             self.assertIn('sole authoritative bundle', note)
             for bundle in ('AA_INSTALL', 'CP_INSTALL'):
                 self.assertFalse((ROOT / dist / bundle / 'DEPRECATED.txt').exists())
+
+
+class PatcherChecks(unittest.TestCase):
+    def test_launcher(self):
+        self.assertEqual([p.name for p in ROOT.glob('*.cmd')], ['DH-Patcher.cmd'])
+        (ROOT / 'DH-Patcher.cmd').read_bytes().decode('ascii')
+        self.assertTrue((ROOT / 'VERSION').is_file())
+        script = (ROOT / 'tools/dh-patcher.ps1').read_text(encoding='utf-8-sig')
+        for action in ('apply', 'verify', 'restore'):
+            self.assertIn('-Action ' + action, script)
+        self.assertIn('collect-logs.ps1', script)
+        self.assertNotIn('releases/latest', (ROOT / 'tools/update-check.ps1').read_text(encoding='utf-8-sig'))
+        app = (ROOT / 'carplay/car/AppUpgrade').read_text()
+        self.assertEqual(re.findall(r'^  log_step (\d)', app, re.M), list('12345'))
+        self.assertIn('logsave done files=', app)
+        self.assertIn('no-logsave-banner', app)
+
+    @unittest.skipUnless(shutil.which('pwsh') or shutil.which('powershell.exe'), 'needs PowerShell')
+    def test_release_tools(self):
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([sys.executable, ROOT / 'tools/build-release.py', tmp], check=True)
+            folder = Path(tmp)
+            with zipfile.ZipFile(next(folder.glob('*.zip'))) as z:
+                self.assertEqual([n for n in z.namelist() if '/' not in n and n.endswith('.cmd')], ['DH-Patcher.cmd'])
+                for name in ('recover/AppUpgrade', 'sd_patch/payload/AppUpgrade', 'tools/dh-patcher.ps1'):
+                    self.assertIn(name, z.namelist())
+                self.assertNotIn('DH-Patcher-Online.cmd', z.namelist())
+            shell = shutil.which('powershell.exe') or shutil.which('pwsh')
+            subprocess.run([shell, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+                            ROOT / 'tools/test-patcher.ps1', tmp], check=True)
 
 
 if __name__ == '__main__':

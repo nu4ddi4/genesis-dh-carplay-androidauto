@@ -13,7 +13,7 @@
 ---------------------------------------------------------------------------------
 1) 평소처럼 공식 내비게이션 업데이터(NaU)로 SD카드에 최신 지도/펌웨어를 받습니다.
    (펌웨어 변경이 포함된 업데이트라면, 먼저 순정 SD카드 상태로 차량 업데이트를 1회 완료하세요.)
-2) SD카드를 PC에 꽂고 Patch-SD.cmd 를 더블클릭합니다.
+2) SD카드를 PC에 꽂고 DH-Patcher.cmd 를 더블클릭합니다.
 3) 자동 감지된 내비 SD카드(예: E:\)를 확인하고 [1] 패치 적용을 선택합니다.
    - MBR 파티션(Offset > 0, MbrType 11/12) 및 여유 공간을 자동 검사합니다.
    - 새 업데이트의 순정 AppUpgrade(ELF)는 AppUpgrade.stock.bak 으로 자동 백업됩니다.
@@ -24,7 +24,7 @@
      막기 위해 패치 적용을 중단합니다.
    ※ 만약 "Superfloppy (Offset=0)" 또는 "MbrType/GPT 오류" 경고가 뜨면:
       차량이 SD카드 자체를 마운트하지 못합니다.
-      정상 SD카드(또는 PC 다운로드 폴더)와 함께 [4] 또는 Compare-Fix-SD.cmd 를 실행해
+      정상 SD카드(또는 PC 다운로드 폴더)와 함께 legacy\Compare-Fix-SD.cmd 를 실행해
       정식 MBR + Partition 1 (Offset 4MB) + FAT32(16KB 클러스터)로 재구성하세요.
 4) Windows 작업 표시줄에서 '하드웨어 안전하게 제거' 후 SD카드를 분리합니다.
 5) 차량 내비 슬롯 삽입 -> 홈 > 설정 > 시스템 정보 > 업데이트 (1회 실행) -> 재시동.
@@ -60,28 +60,28 @@
   * DH_LOGS\op-latest.log : AA·HUD 각 150줄, 마이크 진단 80줄, 마이크·안내음 오류 각 40줄과 직전 안내음 오류 묶음 최대 40줄
   * DH_LOGS\dh-recover.log 및 *.pre-recover : 복구 시 기록과 복구 전 보존본입니다. 복구 전용 SD에는 일반 실행 로그가 없을 수 있습니다.
 - Windows 점검 도구는 이 폴더의 CMD와 PS1 파일을 함께 두고 사용하세요. 차량에 별도 분석 프로그램을 설치하지 않습니다.
-  * Collect-Logs.cmd : SD 수집 후 PC에서 자동 분석합니다. 결과는 ZIP의 diagnostics.txt에 저장합니다.
+  * DH-Patcher.cmd [3] : SD 수집 후 PC에서 자동 분석합니다. 결과는 ZIP의 diagnostics.txt에 저장합니다.
   * Check-Logs.cmd : 기존 DH 로그 ZIP을 끌어 놓거나 더블클릭 후 선택합니다. 원본 변경 없이 창에서 결과를 확인합니다.
     로그에 근거가 있으면 B1(디코더 복구 grace/긴급 IDR 펄스), B2(네이티브 TTL 재시도·legacy 폴백), B4(OEM 음성 양보·가드 TTL), B5(AAHU_MIX_TAIL_MS·믹스 on/off 구간)도 함께 판정합니다.
   * WARN은 오류·불완전한 기록, SEEN은 동작이 기록된 경우, UNKNOWN은 근거 부족입니다. 실제 HUD 표시나 스피커 음질을 보증하지 않습니다.
   * 점검 대상은 파일당 최대 8MB입니다. 크기 초과 파일은 UNKNOWN으로 표시합니다.
-- Windows Collect-Logs.cmd 실행 후 ZIP의 coverage.txt에서 파일별 수집 상태와 각 파일 마지막 스냅샷의 AA 관련 항목을 확인하세요.
+- Windows DH-Patcher.cmd [3] 실행 후 ZIP의 coverage.txt에서 파일별 수집 상태와 각 파일 마지막 스냅샷의 AA 관련 항목을 확인하세요.
   OK는 파일 복사 성공입니다. MISSING, EMPTY, ERROR는 각각 파일 없음, 빈 파일, 읽기·저장 오류입니다. 선택 항목은 없을 수 있습니다.
   SD 파일 수정 시각은 실제 운행 시각과 다를 수 있습니다. 이전 파일과 복구 전 보존본은 중복될 수 있으니 스냅샷 시각을 확인하세요.
   로그는 최근 일부만 담습니다. 원본 SD와 ZIP에 개인 정보가 남을 수 있으니 공유 전에 확인하세요.
 - 개별 임시 비활성화: SD카드의 CP_INSTALL\disable 또는 AA_INSTALL\disable 빈 파일 생성
-- 완전 순정 복원 (SD + 차량 내부): Patch-SD.cmd -> [2] 완전 순정 복원 -> 차량에서 [홈 > 설정 > 시스템 정보 > 업데이트] 1회
-  * [2]는 recover\AppUpgrade 를 SD 루트에 배치하고 패치 폴더/로그를 SD에서 정리합니다. (DH_LOGS\, AppUpgrade.stock.bak 보존)
-  * sd_patch 폴더만 단독 실행(recover 폴더 없음) 시에는 SD카드만 복원됩니다. 차량 내부(/rw_data, myip.sh 훅)는 남으므로
-    recover 패키지의 Patch-Recover-SD.cmd 를 사용하세요. (AppUpgrade.stock.bak 이 없으면 복원하지 않고 오류로 중단)
+- 완전 순정 복원 (SD + 차량 내부): DH-Patcher.cmd -> [4] 완전 순정 복원 -> 차량에서 [홈 > 설정 > 시스템 정보 > 업데이트] 1회
+  * [4]는 recover\AppUpgrade 를 SD 루트에 배치하고 패치 폴더/로그를 SD에서 정리합니다. (DH_LOGS\, AppUpgrade.stock.bak 보존)
+  * 복원 파일이 없으면 런처가 중단됩니다. 전체 ZIP을 다시 풀어 주세요.
+
   * 차량 업데이트 후 초록 "DH FACTORY STOCK RESTORED OK!" 배너면 완료. 차량 내부 또는 SD 정리 실패 시 빨간 "STOCK RESTORE PARTIAL" 배너가 뜹니다.
 - 차량 내부만 제거(참고): 엔지니어링 콘솔에서 sh /rw_data/dhcp/uninstall.sh / sh /rw_data/aahu/uninstall.sh
 - 부팅 직후 자동 로그 복사: 기본 꺼짐(주행 중 SD RW 방지). 필요할 때만 AA_INSTALL\boot-log-copy 빈 파일
   (또는 차량 /rw_data/aahu/boot-log-copy)을 두세요. 평소에는 정차 후 차량 [업데이트]가 로그를 SD로 복사합니다.
 
 [CLI 직접 실행 예시]
-  Patch-SD.cmd -Target E -Action apply
-  Patch-SD.cmd -Target E -Action verify
-  Patch-SD.cmd -Target E -Action restore
-  Compare-Fix-SD.cmd -Good F -Target E -Action compare
-  Compare-Fix-SD.cmd -Good F -Target E -Action rebuild
+  legacy\Patch-SD.cmd -Target E -Action apply
+  legacy\Patch-SD.cmd -Target E -Action verify
+  legacy\Patch-SD.cmd -Target E -Action restore
+  legacy\Compare-Fix-SD.cmd -Good F -Target E -Action compare
+  legacy\Compare-Fix-SD.cmd -Good F -Target E -Action rebuild
