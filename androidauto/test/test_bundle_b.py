@@ -441,6 +441,8 @@ class CarFeedback(unittest.TestCase):
         exec(extract(src, '_dial_lock =', 'def _on_sig('), g)
         name = 'LGE IVI MICOM Dial Encoders'
         self.assertTrue(g['dial_only'](name, '0', '2'))
+        self.assertTrue(g['dial_only']('LGE IVI MICOM Dial Encoders', '0', '7'))
+        self.assertFalse(g['dial_only'](name, '1', '7'))
         for fields in [(name, '1 0', '2'), (name, '0', '3'), ('Hard Keys', '0', '2')]:
             self.assertFalse(g['dial_only'](*fields))
         g['_dial']['fd'] = 7
@@ -448,6 +450,54 @@ class CarFeedback(unittest.TestCase):
             g['set_ui_shown'](shown)
         self.assertEqual([c.args for c in g['fcntl'].ioctl.call_args_list], [(7,1,1), (7,1,0)])
         self.assertFalse(g['_dial']['held'])
+
+    def test_direct_return(self):
+        src = (CAR / 'dh-ui.py').read_text()
+        g = {}
+        exec(extract(src, 'def direct_allowed', 'def dial_only'), g)
+        for source in ('bar', 'key59', 'AppVR'):
+            for ready, active, manual, now, valid in [
+                    (True, False, 0, 10.2, True), (False, False, 0, 10.2, False),
+                    (True, True, 0, 10.2, False), (True, False, 10.1, 10.2, False),
+                    (True, False, 0, 12, False)]:
+                self.assertEqual(g['direct_allowed'](source, 10, now, ready, active, manual, True, True), valid)
+            self.assertFalse(g['direct_allowed'](source, 10, 10.2, True, False, 0,
+                                                 source != 'bar', source == 'bar'))
+        self.assertFalse(g['direct_allowed']('SWRCKey', 10, 10, True, False, 0, True, True))
+
+    def test_raw_steering_monitor(self):
+        import re
+        src = (CAR / 'dh-ui.py').read_text()
+        output = []
+        g = dict(re=re, raw_key='', dlog=output.append)
+        exec(extract(src, 'def trace_steering', 'def _vol_watch_main'), g)
+        exec(textwrap.dedent(extract(src, '        re_hdr =', '        re_int =')), g)
+        parser = textwrap.dedent(extract(src, '                # Stream every dbus-monitor',
+                                         '                if m:\n                    flush_msg()'))
+        for member in ('LgeDBus_EventSWRCKey', 'LgeDBus_EventSteeringKey', 'EVT_NOTIFY_VR_STATUS'):
+            lines = ['signal path=/; member='+member, '   int32 123', '   array of bytes [',
+                     '     01 02 03 04 05 06 07 08 09 0a', '   ]', '   string "test"']
+            output.clear()
+            for line in lines + ['method return sender=:1.2', '   int32 456']:
+                g.update(line=line, s=line.strip())
+                exec(parser, g)
+            self.assertEqual(output, ['VR/raw member='+member+' '+line for line in lines])
+
+    def test_tilt_forward_without_grab(self):
+        from unittest.mock import Mock
+        src = (CAR / 'dh-ui.py').read_text()
+        g = dict(writer=Mock(), log=Mock(), state={'ui_shown': True, 'tilt_owned': ()},
+                 time=time, dis_held_keys=set())
+        exec(extract(src, 'PHONE_CLASSES =', 'def main():'), g)
+        block = extract(src, '                                    aa_kc = _DIS_KEY_MAP[ocode]',
+                        '                                elif ocode == 59')
+        for code in (75,77,80,72,82):
+            for val in (1,0):
+                g.update(_DIS_KEY_MAP=g['DIS_AA_FORWARD'], ocode=code, oval=val)
+                exec('for _ in range(1):\n'+block, g)
+        self.assertEqual([c.args[0] for c in g['writer'].send.call_args_list],
+                         ['k %d %d\n' % (k,v) for k in (21,22,20,19,23) for v in (1,0)])
+        self.assertEqual(g['log'].call_count, 4)
 
     def test_x_tilt_conflict_and_release(self):
         from unittest.mock import Mock
