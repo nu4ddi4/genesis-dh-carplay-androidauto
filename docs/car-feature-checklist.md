@@ -21,7 +21,7 @@
 - [ ] `[주차]` **이전/다음 곡** — 순정 BT(A2DP) 음악 중
 - [ ] `[주차]` **재생/정지** — USB AA 재생 중 · **`dh-ui.py` AA 키코드 매핑 없음** (미디어 키 85/87/88 등 없음)
 - [ ] `[주차]` **재생/정지** — 순정 BT(A2DP) 음악 중
-  - 안 먹는 키는 `dh-ui.log`의 `keyobs event1 type=1 code=… val=…` 코드를 적어 둔다 (나중에 매핑 추가 후보)
+  - 상세 진단을 켠 뒤 안 먹는 키는 `dh-ui.log`의 `keyobs event1 type=1 code=… val=…` 코드를 적어 둔다 (나중에 매핑 추가 후보)
 - [ ] `[주차]` **핸들 통화 버튼** → 순정 통화 화면(`AppBtPhone`)이 뜨고 AA가 안 덮음 (dh-ui는 `AppBtPhone` 흡수 안 함)
 - [ ] `[주차]` **핸들 통화 종료 버튼** → 통화 끊김 + AA/음악 복귀
 - [ ] `[주차·주행]` 콘솔 **`HOME`** → 순정 홈 (`AppNavi` 우선순위 복원)
@@ -90,7 +90,7 @@
 - [ ] U1 발신·수신 각각 핸들 종료와 상대방 종료를 구분한다. 통화 화면을 AA가 가리지 않는지, `stock cls (idle)` 전환 및 62 입력 후 2~5초 내 AA 복귀 여부를 적는다. AppNavi와 AppHomeMenu 각각에서 상대방 종료·폰 종료 후 이전 화면이 3초간 유지되면 자동 복귀한다. `AAHU_PHONE_RETURN_AWAY=0`은 종료 키 없는 복귀만 끈다. HOME/MAP 직접 입력과 설정 전환 시 취소를 확인한다. `AA_INSTALL/disable-phone-auto-return`으로 자동 복귀를 끈다.
 - [ ] 재진입 시 9초 grace 안에 잘못된 Exit가 없는지 확인한다. 정차 5분 후 안내 유지, 안내 종료 때 CLEAR, 재시작 시 `turn waiting dist`와 다음 HUD TX 사이 시간을 적는다.
 - [ ] U3 라디오·USB·BT를 각각 1분씩 유지하고 통화도 기록한다. `stock 0x0114 observed`의 b0와 src 채널, 계기판 표시를 대조한다. 2차 실측 0x08/ch0x70은 대기, 0x12/ch0x10은 BT 미디어, 0x41/ch0x90은 라디오/DMB, ch0x70의 71→74→72→73→08은 통화였다. 기본은 0x08과 ch0x10이 확인된 0x12만 무시한다. `AAHU_CLUSTER_YIELD_IGNORE_B0=0x08`로 지정하면 0x12도 양보한다. `AAHU_HUD_IDLE_CLEAR_S=1800`은 종료 후 잔여 상태, `AAHU_MEDIA_PAUSE_CLEAR_S=600`은 일시정지에 적용한다.
-- [ ] U4 키를 각각 한 번씩 누르고 시각·AA 반응·순정 반응을 함께 적는다. keyobs의 code/key_ts와 dis_absorbs, trigger_deactivate, 순정 창 변화를 연결한다.
+- [ ] U4 키를 각각 한 번씩 누르고 시각·AA 반응·순정 반응을 함께 적는다. 상세 진단에서 keyobs의 시각·코드와 dis_absorbs, trigger_deactivate, 순정 창 변화를 연결한다.
 
 | event1 코드 | 예상 동작 | AA / 순정 관찰 |
 |---|---|---|
@@ -112,15 +112,19 @@
 
 - [ ] `DIS event2 EVIOCGRAB=1` 확인 후 좌우 1칸·다칸 각각 AA 이동량과 순정 반응을 기록한다. AA 이탈 후 `EVIOCGRAB=0`과 순정 회전 복구를 확인한다.
 - [ ] 기울임 75/77/80/72 각 1회, AA 21/22/20/19 전달 및 순정 중복을 확인한다. `no X grab` 경고와 키 82 입력 직후 AppMediaPlayer의 `0x0114 ints=[7, 0/1]` 및 iPod 표시를 대조한다.
-- [ ] 핸들 VR을 한 번 눌러 dh-ui.log의 keyobs·AppVR·AA direct return과 bus-diag-aahu.log의 `VR/raw` 전체 페이로드를 시각별로 대조한다. 미확인 SWRCKey·SteeringKey는 기록만 한다.
-- [ ] 통화·문자·AppHomeMenu·AppMediaPlayer에서 [ AA ] 한 번으로 복귀한다. 후방카메라 및 대기 화면에서 바가 숨겨지고 직접 복귀도 차단되는지 확인한다. `disable-vr-return`과 `disable-return-bar`도 각각 확인한다.
-- [ ] 문자 수신 시 `stock cls`, `overlay enter/exit`, `popup small window`의 클래스·크기와 복귀 시각을 기록한다. 자동 통화 복귀와 통화·볼륨 순정 처리도 재확인한다.
+- [ ] 핸들 VR을 한 번 눌러 `VR pressed`와 D-Bus `VR/Key` 요약, AA 복귀 동작을 확인한다.
+- [ ] 통화·문자·AppHomeMenu·AppMediaPlayer에서 은색 AA 아이콘 한 번으로 복귀한다. 후방카메라 및 대기 화면에서 바가 숨겨지고 직접 복귀도 차단되는지 확인한다. `disable-vr-return`과 `disable-return-bar`도 각각 확인한다.
+- [ ] 문자 수신 시 자동 복귀와 통화·볼륨 순정 처리를 확인한다. 상세 진단에서 `stock cls`와 `overlay enter/exit` 시각을 대조한다.
 
-## 5차 실차 확인 (R1.1.6-car-test.5, 주차 상태)
+## 6차 경량화 확인 (R1.1.7-car-test.6, 주차 상태)
 
-- [ ] 홈 옆 은색 AA 아이콘이 순정 창 전환 후에도 유지된다. 대체 문구는 `[ AA ]`이며 `stock cls`가 표시되지 않는다.
-- [ ] 핸들 버튼 1회로 `VR pressed` → `VR chain` → AppBtPhone 순서를 확인한다. AA가 유지되고 `disable-vr-return`에서 기존 음성 검색이 동작한다.
+먼저 기본 설정으로 측정한다. 추가 확인이 필요하면 SD의 `AA_INSTALL/` 또는 차량의 `/rw_data/aahu/`에 `enable-debug-log` 빈 파일을 두고 AA를 다시 시작한다. 측정 후 파일을 삭제하고 재시작한다.
+
+- [ ] 기본 모드에서 키별 관찰과 순정 전환 상세 로그는 0줄이다. 같은 구간에서 dh-ui 본체 CPU 7% 이하, 영상 드롭 0건(오류 구간 별도), 최대 wr 100ms 이하를 목표로 비교한다.
+- [ ] 후방카메라 표시와 종료 후 자동 복귀를 확인한다. 통화가 전면이면 직접 복귀한다. USB 분리와 영상 복구 대기 만료를 구분한다.
+
+- [ ] 홈 옆 은색 AA 아이콘이 순정 창 전환 후에도 유지된다. 크기는 135×76이고 대체 문구는 `Android Auto`이며 `stock cls`가 표시되지 않는다.
+- [ ] 핸들 버튼 1회로 `VR pressed` → AppVR → AppBtPhone 순서를 확인한다. AA가 유지되고 `disable-vr-return`에서 기존 음성 검색이 동작한다.
 - [ ] 통화 중 바를 누른 뒤 3초 이내 잔여 창, 보호 종료 후 새 통화, 61·HOME·MAP 입력, 카메라 즉시 양보를 각각 확인한다.
-- [ ] 홈·미디어·설정·통화 화면에서 AA를 열어 `AA backing requested`와 `AA backing observed`를 대조하고, `disable-navi-backing` 파일이 있으면 요청하지 않는지 확인한다. AppNavi 배경에서 같은 문자·통화를 반복해 `AA backing`, `overlay enter`, `popup small window`를 대조하고 전체화면·알림바·변화 없음 중 결과를 적는다.
-- [ ] 짧은 알림으로 AA가 꺼지지 않는다. 이탈 시 `stock switch detail`의 최상위 창, 이전 창, 키 시각, `stack500`(최근 500ms에 관측한 변화)을 대조한다. 로그 공유 전 wm_name의 개인정보를 가린다.
-- [ ] event2 회전과 event1 기울임·클릭을 각각 1회 입력해 순정 중복 여부를 기록한다. ALSA 오류 직후 `pcm owners`에서 출력(p)과 녹음(c) 장치를 구분한다. 순간 표본이므로 점유 원인을 단정하지 않는다.
+- [ ] 짧은 알림은 무시하고 전체화면 순정 전환은 400ms 재확인 후 양보한다.
+- [ ] event2 회전, event1 기울임·클릭을 반복해 AA 이동량과 순정 중복을 비교한다. X 선점 실패 경고는 방향별 최초 한 번만 기록한다.

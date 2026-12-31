@@ -1,4 +1,6 @@
-Genesis DH CarPlay + Android Auto
+Genesis DH CarPlay + Android Auto  R1.1.7-car-test.6
+
+순정 화면에서 은색 AA 아이콘(대체 표시 Android Auto)을 누르면 AA로 복귀합니다.
 
 ZIP 전체를 새 폴더에 풀고 루트의 DH-Patcher.cmd를 실행하세요.
 [1] 패치 적용   [2] 상태·무결성 점검   [3] 로그 수집 + 즉시 판정   [4] 완전 순정 복원
