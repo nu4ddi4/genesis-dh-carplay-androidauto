@@ -1,71 +1,64 @@
 #!/bin/sh
-# Android Auto voice/system audio sink wrapper:
-# 1. Closes all inherited FDs >= 3 (< 10 for dash safety).
-# 2. Serializes CH_SPEECH (-S) and CH_SYSTEM (-Y) via atomic mkdir lock so overlapping chimes and
-#    navigation voice NEVER collide with -EBUSY on plughw:0,0 or trigger a 50Hz fork storm.
-#    Navigation speech preempts an active system chime so turn guidance is never discarded!
-# 3. Silences LGE libasound "Calling My Poll" stderr spam that caused ext4 journal I/O stalls.
+# Android Auto AA-first on-demand voice/system audio sink wrapper (v7.9):
+# 1. Closes inherited FDs 3..9 (strictly < 10 for POSIX dash safety).
+# 2. Ensures ALSA card 0 Line-Out Playback Switch (numid=3) is unmuted (on,on) because stock AppNavi
+#    sets Line-Out=off,off on mute/StopWave, which hardware-mutes plughw:0,0!
+# 3. Uses 320ms ALSA buffer (40ms period) to eliminate mid-start silence gaps while keeping stutter-free playback,
+#    and logs bounded genuine ALSA errors (EBUSY...) to /tmp/aa-voice-err.log.
 export PATH=/sbin:/usr/sbin:/bin:/usr/bin:$PATH
 for fd in /proc/$$/fd/*; do
   f=${fd##*/}
   case "$f" in ''|*[!0-9]*) continue ;; esac
   [ "$f" -gt 2 ] && [ "$f" -lt 10 ] && eval "exec $f>&-" 2>/dev/null
 done
-ROLE=${1:-speech}
-LOCK=/tmp/aa-voice.lock
 DEV=${AAHU_VOICE_DEV:-plughw:0,0}
-
-acquire() {
-  if mkdir "$LOCK" 2>/dev/null; then
-    echo $$ > "$LOCK/pid" 2>/dev/null
-    echo "$ROLE" > "$LOCK/role" 2>/dev/null
-    return 0
-  fi
-  # Recover stale lock if owner PID is gone or pid file never written
-  if [ -f "$LOCK/pid" ]; then
-    OP=$(cat "$LOCK/pid" 2>/dev/null)
-    OR=$(cat "$LOCK/role" 2>/dev/null)
-    case "$OP" in ''|*[!0-9]*) rm -rf "$LOCK" ;; *)
-      if ! kill -0 "$OP" 2>/dev/null; then
-        rm -rf "$LOCK"
-      elif [ "$ROLE" = "speech" ] && [ "$OR" = "system" ]; then
-        # Navigation guidance preempts short system chimes so TTS prompts are never dropped
-        kill -TERM "$OP" 2>/dev/null || true
+case "$DEV" in
+  plughw:0*|hw:0*|default)
+    if command -v amixer >/dev/null 2>&1; then
+      if amixer -c 0 cget numid=3 2>/dev/null | grep -q 'values=off'; then
+        amixer -c 0 -q cset numid=3 on,on >/dev/null 2>&1 || true
       fi
-    ;; esac
-  else
-    sleep 0.05 2>/dev/null || true
-    [ -f "$LOCK/pid" ] || rm -rf "$LOCK"
-  fi
-  if mkdir "$LOCK" 2>/dev/null; then
-    echo $$ > "$LOCK/pid" 2>/dev/null
-    echo "$ROLE" > "$LOCK/role" 2>/dev/null
-    return 0
-  fi
-  return 1
+    fi
+    ;;
+esac
+# Sample once per failed open. The DH kernel may expose empty ALSA status files.
+log_pcm_owners() {
+  /usr/bin/python - "$DEV" <<'PCMEOF'
+import glob, os, sys, time
+stamp = time.time()
+owners = set()
+for path in glob.glob('/proc/[0-9]*/fd/*'):
+    try:
+        pcm = os.readlink(path)
+        if not pcm.startswith('/dev/snd/pcm'):
+            continue
+        pid = path.split('/')[2]
+        comm = open('/proc/%s/stat' % pid).read().split('(', 1)[1].rsplit(')', 1)[0]
+        owners.add('%s=%s/%r' % (os.path.basename(pcm), pid, comm))
+        if len(owners) >= 6:
+            break
+    except (IOError, OSError, IndexError):
+        continue
+print('pcm owners ts=%.3f dev=%s %s' % (stamp, sys.argv[1], ' '.join(sorted(owners)) or 'unknown'))
+PCMEOF
 }
-
-GOT=0
-if [ "$ROLE" = "speech" ]; then
-  i=0
-  while [ $i -lt 10 ]; do
-    if acquire; then GOT=1; break; fi
-    sleep 0.08 2>/dev/null || usleep 80000 2>/dev/null || break
-    i=$((i + 1))
-  done
-else
-  acquire && GOT=1
-fi
-
-if [ "$GOT" = 0 ]; then
-  # Another speech stream holds plughw:0,0: drain cleanly so aahu's write never hits EPIPE
-  exec cat >/dev/null
-fi
-
-unlock() { [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK"; }
-trap 'unlock' EXIT
-trap 'unlock; exit 0' INT TERM
-# Silence LGE libasound pcm.c:24 debug spam while preserving real ALSA errors (capped 40 lines in RAM tmpfs)
-rm -f /tmp/aa-voice-err.log
-aplay -q -D "$DEV" -t raw -f S16_LE -r 16000 -c 1 - 2>&1 \
-  | awk '!/pcm\.c:24/ && ++n <= 40 { print substr($0, 1, 200) >> "/tmp/aa-voice-err.log"; close("/tmp/aa-voice-err.log") }' >/dev/null 2>&1
+aplay -q -D "$DEV" -t raw -f S16_LE -r 16000 -c 1 --buffer-time=320000 --period-time=40000 - 2>&1 >/dev/null \
+  | (
+    n=0
+    sampled=0
+    while IFS= read -r msg; do
+      case "$msg" in *pcm.c:24*|*pcm.c:67*|*"Calling My Poll"*) continue ;; esac
+      if [ "$n" -lt 40 ]; then
+        printf '%.200s\n' "$msg"
+        n=$((n+1))
+      fi
+      case "$msg" in
+        *"Device or resource busy"*|*EBUSY*)
+          if [ "$sampled" = 0 ]; then
+            sampled=1
+            log_pcm_owners
+          fi ;;
+      esac
+    done
+  ) >>/tmp/aa-voice-err.log 2>/dev/null
+exit 0

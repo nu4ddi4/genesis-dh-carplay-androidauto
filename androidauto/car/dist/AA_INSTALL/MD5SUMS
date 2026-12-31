@@ -4,8 +4,8 @@ f3ce66885af2fe666bea5b5b2ab3f40a  aahu
 43bb808e748b0af2eddf6fea8e37adbf  aa-mic.sh
 c6c03407e9e12b4f1f2c261b0b8f9d92  aa-mix.py
 d5b58734fb670d64b79301408b79df03  aa-video.sh
-f6483e5bb0b6eaca6764722c7ed80e80  aa-voice.sh
-86e1951281957011c68f244382eb12ae  dh-ui.py
+22dbae605b04085a54f4c724ff06e84e  aa-voice.sh
+de3dc40d7a3d1d540f6fcf81cc5770fb  dh-ui.py
 3726a7d678245c754018db5d6c7bfc92  install.sh
 30a6bda047a5e6a42338c5311a4a8769  run-aahu.sh
 03f724fbae01b431dbb420ee4abd8376  start-aa.sh

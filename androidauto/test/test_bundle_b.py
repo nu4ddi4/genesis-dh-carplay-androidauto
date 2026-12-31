@@ -387,6 +387,85 @@ class CSourceBalance(unittest.TestCase):
 
 
 class CarFeedback(unittest.TestCase):
+    def test_button_label_after_stock_log(self):
+        src = (CAR / 'dh-ui.py').read_text()
+        lines = []
+        g = dict(MODE='aa', log=lines.append, last_cls='AppNavi', trace='ts=10',
+                 phone_ep=dict(active=True), top_stock_cls='AppBtPhone')
+        exec(extract(src, 'button_label =', '    btn_look ='), g)
+        for active in (True, False):
+            g['user_active'] = active
+            exec(textwrap.dedent(extract(src, '                cls_label =',
+                                         '                last_cls = top_stock_cls')), g)
+            self.assertEqual(g['button_label'], b'[ AA ]')
+        self.assertTrue(lines[0].startswith('stock cls:'))
+        self.assertTrue(lines[1].startswith('stock cls (idle):'))
+        self.assertIn('tx, ty, button_label, len(button_label)', src)
+        self.assertIn('btn_look = set_button_look(', src)
+
+    def test_stock_switch_sequence(self):
+        from unittest.mock import Mock
+        src = (CAR / 'dh-ui.py').read_text()
+        g = dict(MODE='aa', pending_stock=None, camera_up=False, standby=False,
+                 vr_key=0, vr_map_ts=0, bar_phone_ts=0, state={}, dpy=0, libx=Mock(),
+                 real_video=19, real_video_viewable=True, prev_top='Home',
+                 backing_cls='AppHomeMenu', place_marker=lambda w: True, log=lambda msg: None)
+        exec(extract(src, 'PHONE_CLASSES =', 'def main():'), g)
+        policy = textwrap.dedent(extract(src, "                if MODE == 'aa':\n                    if not stock_changed:",
+                                          "                if stock_changed:\n                    if MODE == 'aa':"))
+        def scan(now, cls='AppBtPhone', above=True, prev='AppHomeMenu'):
+            g.update(now_phone=now, stock_changed=True, top_stock_cls=cls,
+                     prev_stock_cls=prev, full_cls=cls, cur_stock_full=[1],
+                     cur_set={1}, stock_above_marker=above, real_video_top=not above)
+            exec(policy, g)
+            return g['stock_changed']
+        g.update(vr_key=10, vr_map_ts=10.1)
+        self.assertFalse(scan(10.1, 'AppVR'))
+        self.assertFalse(scan(12, prev='AppVR'))
+        self.assertEqual(g['libx'].XMapRaised.call_count, 2)
+        self.assertFalse(scan(15))
+        self.assertTrue(scan(15.5, prev='AppBtPhone'))
+        self.assertEqual(g['prev_stock_cls'], 'AppHomeMenu')
+        g.update(bar_phone_ts=20, pending_stock=None)
+        self.assertFalse(scan(20.2, 'AppVR'))
+        self.assertFalse(scan(21))
+        self.assertEqual(g['libx'].XMapRaised.call_count, 4)
+        for override in ('manual_key_ts', 'phone_call_ts'):
+            g['state'] = {override: 21}
+            self.assertFalse(scan(21.2))
+            self.assertTrue(scan(21.7))
+            g['pending_stock'] = None
+        self.assertFalse(g['overlay_guard']('AppBtPhone', 12, 0, 10.1, 0, 0, 0))
+        self.assertFalse(g['overlay_guard']('AppBtPhone', 24, 0, 0, 20, 0, 0))
+
+    def test_stock_geometry_and_camera(self):
+        src = (CAR / 'dh-ui.py').read_text()
+        g = {}
+        exec(extract(src, 'PHONE_CLASSES =', 'def main():'), g)
+        decide = g['stock_decision']
+        self.assertEqual(decide(False, False, False, '', 1), 'background')
+        self.assertEqual(decide(False, False, True, '', .25), 'wait')
+        self.assertEqual(decide(False, False, True, '', .41), 'yield')
+        self.assertEqual(decide(True, False, False, 'VR-chain', 0), 'yield')
+        self.assertEqual(decide(False, True, True, 'direct-phone', 0), 'yield')
+        self.assertNotIn('or stock_above_marker or bool(popup_cls)', src)
+        for enabled, cls, mapped, expected in [
+                (False, 'AppHomeMenu', [1, 2], 0), (True, 'AppHomeMenu', [2], 0),
+                (True, 'AppBtPhone', [1, 2], 0), (True, 'AppHomeMenu', [1, 2], 1)]:
+            self.assertEqual(g['backing_candidate'](enabled, cls, mapped, {1:'AppNavi'}), expected)
+
+    def test_pcm_busy_snapshot(self):
+        from unittest.mock import patch, mock_open
+        src = (CAR / 'aa-voice.sh').read_text()
+        probe = extract(src, 'import glob, os, sys, time', '\nPCMEOF')
+        with patch('glob.glob', return_value=['/proc/123/fd/3']), \
+             patch('os.readlink', return_value='/dev/snd/pcmC1D0c'), \
+             patch('sys.argv', ['-', 'plughw:0,0']), \
+             patch('builtins.open', mock_open(read_data='123 (AppVR) R')), \
+             patch('builtins.print') as output:
+            exec(probe, {})
+            self.assertIn("pcmC1D0c=123/'AppVR'", output.call_args[0][0])
+
     def test_phone_and_grace(self):
         source = (CAR / 'dh-ui.py').read_text()
         g = {}
