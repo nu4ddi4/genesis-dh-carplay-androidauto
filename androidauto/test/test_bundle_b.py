@@ -1,4 +1,5 @@
 """Targeted checks for Bundle B (B1/B2/B4/B5) code paths that can run on Linux without i386 toolchain."""
+import hashlib
 import os
 import shutil
 from pathlib import Path
@@ -386,21 +387,133 @@ class CSourceBalance(unittest.TestCase):
         self.assertEqual(stack, [], 'unclosed brackets: %r' % stack[:5])
 
 
+class R117Lite(unittest.TestCase):
+    src = (CAR / 'dh-ui.py').read_text()
+
+    def test_button_restored_to_main_original(self):
+        self.assertIn('BTN_X, BTN_Y, BTN_W, BTN_H = 152, 8, 135, 76\n', self.src)
+        self.assertNotIn('154, 12, 96, 54', self.src)
+        self.assertIn("button_label = b'Android Auto' if MODE == 'aa' else b'CarPlay'", self.src)
+        self.assertIn("tx = 24 if MODE == 'aa' else 38", self.src)
+        self.assertIn('libx.XDrawString(dpy, btn_win, gc, tx, 43, button_label, len(button_label))', self.src)
+        self.assertIn('btn_look = set_button_look(dpy, scr, depth, btn_win, MODE, BTN_W, BTN_H)', self.src)
+        self.assertNotIn('[ AA ]', self.src)
+        self.assertNotIn('tx, ty =', self.src)
+        self.assertNotRegex(self.src, r"(?m)^\s*label\s*=\s*['\"]stock cls")
+
+    def test_no_pr4_scan_or_verbose_logs(self):
+        for token in ('visible = {}', 'stack = []', 'full_classes', 'stack_history', 'previous_stack',
+                      'last_top', 'prev_top', 'describe_window', 'stock switch detail', 'popup small window',
+                      'notification context', 'small_visible', 'small_now', 'preserve=True', 'key_trace'):
+            self.assertNotIn(token, self.src, token)
+        self.assertIn('def x_fetch_name(dpy, w):', self.src)
+        self.assertIn('wname = x_fetch_name(dpy, w)', self.src)
+
+    def test_navi_backing_removed(self):
+        for token in ('backing_candidate', 'backing_pending', 'backing_cls', 'AA backing', 'navi-backing'):
+            self.assertNotIn(token, self.src, token)
+        for name in ('README.md', 'README.txt', 'sd_patch/README.txt', 'docs/car-feature-checklist.md'):
+            self.assertNotRegex((ROOT / name).read_text(encoding='utf-8'), 'navi-backing|AA backing')
+
+    def test_aa_voice_matches_main_original(self):
+        aa = (CAR / 'aa-voice.sh').read_bytes()
+        self.assertNotIn(b'log_pcm_owners', aa)
+        self.assertNotIn(b'/proc/[0-9]*/fd/*', aa)
+        self.assertIn(rb"awk '!/pcm\.c:24/ && !/pcm\.c:67/ && !/Calling My Poll/ && ++n <= 40", aa)
+        self.assertEqual(len(aa.splitlines()), 26)
+        self.assertEqual(hashlib.md5(aa).hexdigest(), '7a34388e6b29cbd6816a54b5d24b4719')
+
+    def test_vr_raw_trace_removed(self):
+        self.assertNotIn('trace_steering', self.src)
+        self.assertNotIn('VR/raw', self.src)
+        self.assertIn("dlog('VR/Key member=%s path=%s ints=%s hex=%s'", self.src)
+
+    def test_functional_timestamps_kept(self):
+        for key in ('phone_call_ts', 'phone_end_hint_ts', 'manual_key_ts', 'last_dis_input_ts', 'vr_return_key_ts'):
+            self.assertIn("state['%s'] = ts" % key, self.src)
+        self.assertIn("state['return_request'] = (ts, 'key59')", self.src)
+        self.assertIn("dis_allowed = (not phone_ep['active'] and now_phone >= phone_until and", self.src)
+        block = textwrap.dedent(extract(self.src, '                        if DEBUG_LOG:\n                            key =',
+                                        "                        if MODE == 'aa':"))
+        for debug in (False, True):
+            lines = []
+            g = dict(DEBUG_LOG=debug, state={}, ev_name='event1', otype=1, oval=1, log=lines.append)
+            if debug:
+                g.update(obs_by_code={}, action_logged=set(), DIS_AA_FORWARD={}, DIS_OBS_KEYNAMES={})
+            for code in (61, 62, 33, 37):
+                g.update(ocode=code, ts=code)
+                exec(block, g)
+            self.assertEqual(g['state'], dict(phone_call_ts=61, phone_end_hint_ts=62, manual_key_ts=37))
+            self.assertEqual(bool(lines), debug)
+
+    def test_keep_features_present(self):
+        for token in ("VID_LOST_GRACE = 9.0 if MODE == 'aa' else 3.0", 'def register_dial(fd):',
+                      "int(''.join(rel.split()), 16) in (2, 7)", 'def phone_decision(', '/disable-phone-auto-return',
+                      "aa_feature('vr-return')", "aa_feature('return-bar')", "state['return_request'] = (now, 'bar')",
+                      "show_bar = MODE != 'aa' or (bar_enabled and ready and not user_active)",
+                      'def dis_absorbs(cls, have_stock_win):', 'window first seen:', 'len(seen_wins) < 60'):
+            self.assertIn(token, self.src, token)
+
+    def test_r117_version_and_sync(self):
+        tag = (ROOT / 'VERSION').read_text().strip()
+        self.assertEqual(tag, 'R1.1.7-car-test.6')
+        self.assertRegex(tag, r'^R\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$')
+        self.assertEqual((CP_CAR / 'dh-ui.py').read_bytes(), (CAR / 'dh-ui.py').read_bytes())
+        for folder in (AA_PAYLOAD, CP_PAYLOAD, CAR / 'dist/AA_INSTALL', CP_CAR / 'dist/CP_INSTALL'):
+            sums = (folder / 'MD5SUMS').read_text().splitlines()
+            for name in (['dh-ui.py', 'aa-voice.sh'] if folder.name == 'AA_INSTALL' else ['dh-ui.py']):
+                data = (folder / name).read_bytes()
+                self.assertEqual(data, (CAR / name).read_bytes())
+                self.assertIn(hashlib.md5(data).hexdigest() + '  ' + name, sums)
+
+    def test_debug_log_gate_default_off(self):
+        from unittest.mock import patch, Mock, MagicMock
+        flag = extract(self.src, 'DEBUG_LOG =', "os.environ['AAHU_HUD_MODE']")
+        for mode, path, enabled in [('aa', '', False), ('aa', '/navi/AA_INSTALL/enable-debug-log', True),
+                                    ('aa', '/rw_data/aahu/enable-debug-log', True),
+                                    ('cp', '/rw_data/aahu/enable-debug-log', False)]:
+            g = dict(MODE=mode, os=os, _snap_lock=MagicMock(), _snap=dict(run=False), threading=Mock(), _snap_worker=Mock())
+            with patch('os.path.exists', side_effect=lambda name: name == path):
+                exec(flag, g)
+            self.assertEqual(g['DEBUG_LOG'], enabled)
+            exec(extract(self.src, 'def log_alsa_snap(', 'def is_usb_connected('), g)
+            g['log_alsa_snap']('show')
+            self.assertEqual(g['threading'].Thread.called, enabled)
+        for token in ('DIS event2 EVIOCGRAB=%d', 'DIS event2 grab failed', 'DIS key grab (X keycode',
+                      'DIS conflict:', 'AppCamera entered: armed auto-resume', 'auto-resuming %s after AppCamera exit',
+                      'AppNavi throttled', 'AppNavi priority restored', 'VR pressed event1 code=59 val=1',
+                      'stock UI switched (cls=%s)', 'activating %s via switch/auto', '%s episode start',
+                      '%s episode cancel', 'video unmapped (AA Exit pressed)'):
+            self.assertIn(token, self.src, token)
+
+    def test_check_logs_patterns_untouched(self):
+        ps = (ROOT / 'sd_patch/check-logs.ps1').read_text(encoding='utf-8-sig')
+        for message, pattern in [
+                ('video window disappeared -> holding host for %.1fs decoder-recovery grace',
+                 r'^video window disappeared -> holding host for [\d.]+s decoder-recovery grace'),
+                ('decoder restart active -> keeping %s session (extend %d/%d, grace %.1fs)',
+                 r'^decoder restart active -> keeping .* session \(extend '),
+                ('%s session dropped', '^deactivate: .* session dropped')]:
+            self.assertIn(message, self.src, message)
+            self.assertIn(pattern, ps, pattern)
+        self.assertIn('deactivate: %s', self.src)
+
+
 class CarFeedback(unittest.TestCase):
     def test_button_label_after_stock_log(self):
         src = (CAR / 'dh-ui.py').read_text()
         lines = []
-        g = dict(MODE='aa', log=lines.append, last_cls='AppNavi', trace='ts=10',
+        g = dict(MODE='aa', log=lines.append, last_cls='AppNavi', DEBUG_LOG=True,
                  phone_ep=dict(active=True), top_stock_cls='AppBtPhone')
         exec(extract(src, 'button_label =', '    btn_look ='), g)
         for active in (True, False):
             g['user_active'] = active
-            exec(textwrap.dedent(extract(src, '                cls_label =',
+            exec(textwrap.dedent(extract(src, '                    cls_label =',
                                          '                last_cls = top_stock_cls')), g)
-            self.assertEqual(g['button_label'], b'[ AA ]')
+            self.assertEqual(g['button_label'], b'Android Auto')
         self.assertTrue(lines[0].startswith('stock cls:'))
         self.assertTrue(lines[1].startswith('stock cls (idle):'))
-        self.assertIn('tx, ty, button_label, len(button_label)', src)
+        self.assertIn('tx, 43, button_label, len(button_label)', src)
         self.assertIn('btn_look = set_button_look(', src)
 
     def test_stock_switch_sequence(self):
@@ -408,8 +521,8 @@ class CarFeedback(unittest.TestCase):
         src = (CAR / 'dh-ui.py').read_text()
         g = dict(MODE='aa', pending_stock=None, camera_up=False, standby=False,
                  vr_key=0, vr_map_ts=0, bar_phone_ts=0, state={}, dpy=0, libx=Mock(),
-                 real_video=19, real_video_viewable=True, prev_top='Home',
-                 backing_cls='AppHomeMenu', place_marker=lambda w: True, log=lambda msg: None)
+                 real_video=19, real_video_viewable=True, DEBUG_LOG=False,
+                 place_marker=lambda w: True, log=lambda msg: None)
         exec(extract(src, 'PHONE_CLASSES =', 'def main():'), g)
         policy = textwrap.dedent(extract(src, "                if MODE == 'aa':\n                    if not stock_changed:",
                                           "                if stock_changed:\n                    if MODE == 'aa':"))
@@ -424,6 +537,7 @@ class CarFeedback(unittest.TestCase):
         self.assertFalse(scan(12, prev='AppVR'))
         self.assertEqual(g['libx'].XMapRaised.call_count, 2)
         self.assertFalse(scan(15))
+        self.assertEqual(len(g['pending_stock']), 4)
         self.assertTrue(scan(15.5, prev='AppBtPhone'))
         self.assertEqual(g['prev_stock_cls'], 'AppHomeMenu')
         g.update(bar_phone_ts=20, pending_stock=None)
@@ -449,46 +563,6 @@ class CarFeedback(unittest.TestCase):
         self.assertEqual(decide(True, False, False, 'VR-chain', 0), 'yield')
         self.assertEqual(decide(False, True, True, 'direct-phone', 0), 'yield')
         self.assertNotIn('or stock_above_marker or bool(popup_cls)', src)
-        for enabled, cls, mapped, expected in [
-                (False, 'AppHomeMenu', [1, 2], 0), (True, 'AppHomeMenu', [2], 0),
-                (True, 'AppHomeMenu', [1, 2], 1), (True, 'AppMediaPlayer', [1, 2], 1),
-                (True, 'AppSettings', [1, 2], 1), (True, 'AppBtPhone', [1, 2], 1),
-                (True, '', [1, 2], 1),
-                (True, 'AppNavi', [1, 2], 0), (True, 'AppCamera', [1, 2], 0),
-                (True, 'AppStandBy', [1, 2], 0)]:
-            self.assertEqual(g['backing_candidate'](enabled, cls, mapped, {1:'AppNavi'}), expected)
-        self.assertEqual(g['backing_candidate'](True, 'AppSettings', [1, 2, 3],
-                                                {1: 'AppNavi', 2: 'AppMediaPlayer', 3: 'AppNavi'}), 3)
-
-    def test_navi_backing_default_on(self):
-        from unittest.mock import patch
-        src = (CAR / 'dh-ui.py').read_text()
-        g = {'MODE': 'aa', 'os': os}
-        exec(extract(src, 'def aa_feature(name):', 'def button_request('), g)
-        feature = g['aa_feature']
-        with patch('os.path.exists', return_value=False):
-            self.assertTrue(feature('navi-backing'))
-        with patch('os.path.exists', side_effect=lambda p: p.endswith('/disable-navi-backing')):
-            self.assertFalse(feature('navi-backing'))
-            self.assertTrue(feature('vr-return'))
-        with patch('os.path.exists', side_effect=lambda p: p.endswith('/disable-vr-return')):
-            self.assertTrue(feature('navi-backing'))
-        g['MODE'] = 'cp'
-        self.assertFalse(feature('navi-backing'))
-        self.assertIn("backing_pending = aa_feature('navi-backing')", src)
-        self.assertNotIn('enable-navi-backing', src)
-
-    def test_pcm_busy_snapshot(self):
-        from unittest.mock import patch, mock_open
-        src = (CAR / 'aa-voice.sh').read_text()
-        probe = extract(src, 'import glob, os, sys, time', '\nPCMEOF')
-        with patch('glob.glob', return_value=['/proc/123/fd/3']), \
-             patch('os.readlink', return_value='/dev/snd/pcmC1D0c'), \
-             patch('sys.argv', ['-', 'plughw:0,0']), \
-             patch('builtins.open', mock_open(read_data='123 (AppVR) R')), \
-             patch('builtins.print') as output:
-            exec(probe, {})
-            self.assertIn("pcmC1D0c=123/'AppVR'", output.call_args[0][0])
 
     def test_phone_and_grace(self):
         source = (CAR / 'dh-ui.py').read_text()
@@ -511,7 +585,7 @@ class CarFeedback(unittest.TestCase):
                 (1210, 'AppHomeMenu', 1207, False, True, 'cancel')]:
             self.assertEqual(decide(ep, now, cls, hint, cancel, away), result)
         self.assertIn("'AppBtPhone'", extract(source, 'KNOWN_STOCK_CLASSES =', '])'))
-        for token in ('stock cls (idle)', 'obs_by_code', 'keyobs act', 'dis_absorbs=', 'trigger_deactivate cls='):
+        for token in ('if DEBUG_LOG:', 'stock cls (idle)', 'obs_by_code', 'keyobs act', 'dis_absorbs=', 'trigger_deactivate cls='):
             self.assertIn(token, source)
         self.assertNotIn('obs_logs < 200', source)
 
@@ -568,38 +642,20 @@ class CarFeedback(unittest.TestCase):
                                                  source != 'bar', source == 'bar'))
         self.assertFalse(g['direct_allowed']('SWRCKey', 10, 10, True, False, 0, True, True))
 
-    def test_raw_steering_monitor(self):
-        import re
-        src = (CAR / 'dh-ui.py').read_text()
-        output = []
-        g = dict(re=re, raw_key='', dlog=output.append)
-        exec(extract(src, 'def trace_steering', 'def _vol_watch_main'), g)
-        exec(textwrap.dedent(extract(src, '        re_hdr =', '        re_int =')), g)
-        parser = textwrap.dedent(extract(src, '                # Stream every dbus-monitor',
-                                         '                if m:\n                    flush_msg()'))
-        for member in ('LgeDBus_EventSWRCKey', 'LgeDBus_EventSteeringKey', 'EVT_NOTIFY_VR_STATUS'):
-            lines = ['signal path=/; member='+member, '   int32 123', '   array of bytes [',
-                     '     01 02 03 04 05 06 07 08 09 0a', '   ]', '   string "test"']
-            output.clear()
-            for line in lines + ['method return sender=:1.2', '   int32 456']:
-                g.update(line=line, s=line.strip())
-                exec(parser, g)
-            self.assertEqual(output, ['VR/raw member='+member+' '+line for line in lines])
-
     def test_tilt_forward_without_grab(self):
         from unittest.mock import Mock
         src = (CAR / 'dh-ui.py').read_text()
         g = dict(writer=Mock(), log=Mock(), state={'ui_shown': True, 'tilt_owned': ()},
-                 time=time, dis_held_keys=set())
+                 time=time, dis_held_keys=set(), tilt_warned=set())
         exec(extract(src, 'PHONE_CLASSES =', 'def main():'), g)
         block = extract(src, '                                    aa_kc = _DIS_KEY_MAP[ocode]',
                         '                                elif ocode == 59')
-        for code in (75,77,80,72,82):
+        for code in (75,77,80,72,82) * 2:
             for val in (1,0):
                 g.update(_DIS_KEY_MAP=g['DIS_AA_FORWARD'], ocode=code, oval=val)
                 exec('for _ in range(1):\n'+block, g)
         self.assertEqual([c.args[0] for c in g['writer'].send.call_args_list],
-                         ['k %d %d\n' % (k,v) for k in (21,22,20,19,23) for v in (1,0)])
+                         ['k %d %d\n' % (k,v) for k in (21,22,20,19,23) * 2 for v in (1,0)])
         self.assertEqual(g['log'].call_count, 4)
 
     def test_x_tilt_conflict_and_release(self):
