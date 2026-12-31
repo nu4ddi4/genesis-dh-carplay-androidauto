@@ -555,13 +555,13 @@
       <div class="step">
         <div class="step-badge">02</div>
         <div>
-          <h3>PC에서 <code>Patch-SD.cmd</code> 더블클릭 → <code>[1] 패치 적용</code></h3>
-          <p>SD카드를 PC에 꽂고 이 폴더의 <code>Patch-SD.cmd</code>를 실행합니다.</p>
+          <h3>PC에서 <code>DH-Patcher.cmd</code> 더블클릭 → <code>[1] 패치 적용</code></h3>
+          <p>SD카드를 PC에 꽂고 ZIP 루트의 <code>DH-Patcher.cmd</code>를 실행합니다.</p>
           <ul>
             <li>내비 SD카드(예: <code>E:\</code>)와 <strong>MBR 파티션 형식(Offset 4MB · FAT32)</strong>을 자동 검사합니다.</li>
             <li>새 업데이트의 순정 <code>AppUpgrade</code>(ELF)는 <code>AppUpgrade.stock.bak</code>으로 자동 백업됩니다.</li>
             <li><code>AppUpgrade</code>, <code>CP_INSTALL</code>(14개), <code>AA_INSTALL</code>(16개) 복사 후 전체 MD5 무결성 <strong>PASS</strong>를 확인합니다.</li>
-            <li>※ 만약 <em>"Superfloppy (Offset=0)"</em> 또는 <em>"MbrType 오류"</em>가 뜨면, 메뉴 <strong><code>[4]</code></strong>(또는 <code>Compare-Fix-SD.cmd</code>)로 정상 MBR+FAT32(16KB) 재구성까지 한 번에 해결됩니다.</li>
+            <li>파티션 오류는 sd_patch\legacy\Compare-Fix-SD.cmd에서 정상 SD와 비교합니다. 재구성 전에 백업하세요.</li>
           </ul>
         </div>
       </div>
@@ -665,7 +665,7 @@
       <summary>새 SD카드를 꽂았는데 순정 내비게이션이 실행되지 않아요</summary>
       <div class="ans">
         SD카드가 <strong>GPT 파티션</strong>이거나 MBR 파티션 테이블이 없는 <strong>Superfloppy(<code>Offset = 0 KB</code>, <code>MbrType = 4</code>)</strong> 상태이면 Windows에서는 정상처럼 보여도 차량(MeeGo Linux)이 <code>/dev/mmcblk0p1</code>을 마운트하지 못합니다.<br><br>
-        <strong>해결</strong>: PC에서 <code>Compare-Fix-SD.cmd</code>(또는 <code>Patch-SD.cmd</code> → <code>[4]</code>)를 실행해 <code>[1]</code> 메뉴를 선택하면 정상 카드와 동일한 <strong>MBR + Offset 4MB + FAT32 16KB</strong> 구조로 재구성 → 내비 복사 → 대소문자 통일 → 패치 검증까지 한 번에 복구됩니다.
+        <strong>해결</strong> PC에서 <code>sd_patch\legacy\Compare-Fix-SD.cmd</code>를 실행해 정상 SD와 비교하세요. 재구성하면 대상 카드의 데이터가 지워집니다.
       </div>
     </details>
 
@@ -691,8 +691,8 @@
       <summary>잠시 끄거나 SD카드·차량을 순정 상태로 되돌리고 싶어요</summary>
       <div class="ans">
         • <strong>특정 기능만 임시 끄기</strong>: SD카드의 <code>CP_INSTALL\disable</code> 또는 <code>AA_INSTALL\disable</code> 빈 파일을 만들고 재시동하세요.<br>
-        • <strong>완전 순정 복원 (SD + 차량 내부)</strong>: PC에서 <code>Patch-SD.cmd</code> → <strong><code>[2] 완전 순정 복원</code></strong> 실행 → 차량에서 <strong>홈 → 설정 → 시스템 정보 → 업데이트 1회</strong>. (<code>recover\AppUpgrade</code> 배치 + 패치 폴더/로그 삭제; 차량 내부 <code>/rw_data</code>·<code>myip.sh</code> 훅은 차량 업데이트 때 함께 제거, <code>DH_LOGS\</code> 보존)<br>
-        • <strong>SD카드만 복원</strong>: <code>sd_patch</code> 폴더만 단독 실행(<code>recover</code> 폴더 없음) 시 <code>[2]</code>는 <code>AppUpgrade.stock.bak</code> → <code>AppUpgrade</code> 만 복원하며 차량 내부는 남습니다. 이때는 recover 패키지의 <code>Patch-Recover-SD.cmd</code> 를 사용하세요.<br>
+        • <strong>완전 순정 복원 (SD + 차량 내부)</strong>: PC에서 <code>DH-Patcher.cmd</code> → <strong><code>[4] 완전 순정 복원</code></strong> 실행 → 차량에서 <strong>홈 → 설정 → 시스템 정보 → 업데이트 1회</strong>. (<code>recover\AppUpgrade</code> 배치 + 패치 폴더/로그 삭제; 차량 내부 <code>/rw_data</code>·<code>myip.sh</code> 훅은 차량 업데이트 때 함께 제거, <code>DH_LOGS\</code> 보존)<br>
+        • 복원 파일이 없으면 작업이 중단됩니다. 전체 ZIP을 다시 풀어 주세요.<br>
         • <strong>차량 내부만 제거(참고)</strong>: 엔지니어링 콘솔에서 <code>sh /rw_data/dhcp/uninstall.sh</code>, <code>sh /rw_data/aahu/uninstall.sh</code> 실행 (<code>/home/meego/myip.sh</code> 원상 복구).
       </div>
     </details>
@@ -711,8 +711,8 @@
           </tr>
         </thead>
         <tbody>
-          <tr><td><code>Patch-SD.cmd</code> / <code>patch-sd.ps1</code></td><td><code>sd_patch\</code></td><td>원클릭 SD카드 패치 · 순정 복원 · 파티션/MD5 검증 (메인 도구)</td></tr>
-          <tr><td><code>Compare-Fix-SD.cmd</code> / <code>compare-fix-sd.ps1</code></td><td><code>sd_patch\</code></td><td>정상 SD카드와 비교 진단 · Superfloppy/MBR 자동 재파티셔닝 복구</td></tr>
+          <tr><td>DH-Patcher.cmd</td><td>ZIP 루트</td><td>[1] 패치 적용 · [2] 상태 및 무결성 점검 · [3] 로그 수집과 판정 · [4] 완전 순정 복원</td></tr>
+          <tr><td><code>legacy\Compare-Fix-SD.cmd</code> / <code>compare-fix-sd.ps1</code></td><td><code>sd_patch\</code></td><td>정상 SD카드와 비교 진단 · Superfloppy/MBR 자동 재파티셔닝 복구</td></tr>
           <tr><td><code>payload\</code></td><td><code>sd_patch\</code></td><td>검증된 <code>AppUpgrade</code>, <code>CP_INSTALL</code>(14개), <code>AA_INSTALL</code>(16개) 원본</td></tr>
           <tr><td><code>cp-appupgrade.log</code></td><td>SD카드 루트</td><td>차량 내 설치 성공 여부 확인 (<code>install.sh OK</code>)</td></tr>
           <tr><td><code>dh-hwinfo.log</code></td><td>SD카드 루트</td><td>최초 설치 시 자동 덤프되는 실차 커널·터치·사운드·GStreamer 목록</td></tr>
@@ -725,11 +725,11 @@
     <div class="code-block" style="margin-top:16px;">
       <button class="copy-btn" onclick="copyCode(this)">복사</button>
 <pre># CLI 직접 실행 예시 (PowerShell 또는 cmd에서 sd_patch 폴더 기준)
-.\Patch-SD.cmd -Target E -Action apply
-.\Patch-SD.cmd -Target E -Action verify
-.\Patch-SD.cmd -Target E -Action restore
-.\Compare-Fix-SD.cmd -Good F -Target E -Action compare
-.\Compare-Fix-SD.cmd -Good F -Target E -Action rebuild</pre>
+.\legacy\Patch-SD.cmd -Target E -Action apply
+.\legacy\Patch-SD.cmd -Target E -Action verify
+.\legacy\Patch-SD.cmd -Target E -Action restore
+.\legacy\Compare-Fix-SD.cmd -Good F -Target E -Action compare
+.\legacy\Compare-Fix-SD.cmd -Good F -Target E -Action rebuild</pre>
     </div>
   </section>
 

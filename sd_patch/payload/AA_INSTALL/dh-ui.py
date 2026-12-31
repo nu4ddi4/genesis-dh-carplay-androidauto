@@ -2081,7 +2081,8 @@ def touch_loop():
             except Exception:
                 pass
     state['dis_obs_ready'] = bool(obs_fds)
-    obs_logs = 0
+    obs_by_code = {}
+    action_logged = set()
 
     def set_grab(want):
         if want == grabbed:
@@ -2279,15 +2280,37 @@ def touch_loop():
                         ooff += 16
                         if otype == EV_SYN:
                             continue
-                        if obs_logs < 200:
+                        ts = time.time()
+                        key = (ev_name, otype, ocode)
+                        start, count = obs_by_code.get(key, (ts, 0))
+                        if not (0 <= ts - start < 10):
+                            start, count = ts, 0
+                        if count < 6:
                             log('keyobs %s type=%d code=%d val=%d' % (ev_name, otype, ocode, oval))
-                            obs_logs += 1
+                        obs_by_code[key] = (start, count + 1)
+                        if ev_name == 'event1' and otype == 1 and oval == 1:
+                            state['key_trace'] = 'code=%d key_ts=%.3f' % (ocode, ts)
+                            if count >= 6:
+                                log('keyobs event1 type=1 code=%d val=1' % ocode)
+                            if ocode not in action_logged:
+                                action_logged.add(ocode)
+                                action = 'aa-forward' if ocode in DIS_AA_FORWARD or ocode in (36, 59) else 'stock-only'
+                                if ocode in (33, 37):
+                                    action = 'deactivate'
+                                log('keyobs act code=%d -> %s %s' % (ocode, action, DIS_OBS_KEYNAMES.get(ocode, '')))
+                            if ocode == 61:
+                                state['phone_call_ts'] = ts
+                                state['phone_end_hint_ts'] = 0.0
+                            elif ocode == 62:
+                                state['phone_end_hint_ts'] = ts
+                            elif ocode in (33, 37):
+                                state['manual_key_ts'] = ts
                         if MODE == 'aa':
                             if ev_name == 'event2' and otype == 2 and ocode == 1 and oval != 0 and -16 <= oval <= 16:
                                 if state['ui_shown']:
                                     writer.send('r %d\n' % oval)
                             elif ev_name == 'event1' and otype == 1:
-                                _DIS_KEY_MAP = {82: 23, 72: 19, 80: 20, 75: 21, 77: 22}
+                                _DIS_KEY_MAP = DIS_AA_FORWARD
                                 if ocode == 36:
                                     # DIS BACK: short tap = AA Back (keycode 4); hold >=0.65s = direct Gemini (no stock AppVR!)
                                     if oval == 1 and state['ui_shown']:
@@ -2733,6 +2756,32 @@ def _cp_log_has_live_phone(path):
     except Exception:
         return False
 
+PHONE_CLASSES = ('AppBtPhone', 'AppPhone')
+DIS_AA_FORWARD = {82: 23, 72: 19, 80: 20, 75: 21, 77: 22}
+DIS_OBS_KEYNAMES = {61: 'CALL?', 62: 'ENDCALL?', 63: 'KEY63?', 64: 'KEY64?', 65: 'KEY65?'}
+
+
+def phone_decision(ep, now, cls, hint, cancel, allow_away):
+    if cancel or not (0 <= now - ep['start'] < 1200):
+        return 'cancel'
+    if cls != ep['cls']:
+        ep['cls'], ep['since'] = cls, now
+    if not cls or cls in PHONE_CLASSES:
+        return 'wait'
+    if cls != 'AppHomeMenu':
+        return 'cancel'
+    stable = now - ep['since']
+    if hint >= ep['start'] and 2.5 <= now - hint <= 6 and stable >= 2.5:
+        return 'hint'
+    if allow_away and stable >= 8:
+        return 'away'
+    return 'wait'
+
+
+def video_exit_now(window, lost_since):
+    return window != 0 and lost_since <= 0.0
+
+
 def main():
     log('starting v7.10 mode=%s parent=%d fifo=%s touch=%s bt=%d pill=%s' % (
         MODE, PARENT_PID, FIFO_PATH, TOUCH_DEV, 1 if BT_AUDIO else 0, 'hidden' if PILL_HIDDEN else ('on' if PILL_ENABLED else 'off')))
@@ -3096,9 +3145,15 @@ def main():
             seen_wins.add(k)
             diag('window first seen: cls=%s name=%s %dx%d+%d+%d' % (c_cls or '-', c_name or '-', attr.width, attr.height, attr.x, attr.y))
 
+    phone_enabled = MODE == 'aa' and not any(os.path.exists(d + '/disable-phone-auto-return')
+                                             for d in ('/navi/AA_INSTALL', '/rw_data/aahu'))
+    allow_away = os.environ.get('AAHU_PHONE_RETURN_AWAY') == '1'
+    phone_ep = {'active': False}
+    phone_until = 0.0
+    last_cls = ''
     KNOWN_STOCK_CLASSES = set([
         'AppHomeMenu', 'AppNavi', 'AppCamera', 'AppMediaPlayer', 'AppRadio', 'AppSettings',
-        'AppStandBy', 'AppPhone', 'AppBluetooth', 'AppDmb', 'AppMobileTv', 'UIStateManagerDaemon',
+        'AppStandBy', 'AppBtPhone', 'AppPhone', 'AppBluetooth', 'AppDmb', 'AppMobileTv', 'UIStateManagerDaemon',
         'StatusBar', 'AppStatusBar', 'AppClimate', 'AppVehicle', 'AppBlueLink', 'AppVoice', 'AppVR', 'AppSXM',
     ])
 
@@ -3261,6 +3316,10 @@ def main():
                 camera_resume_at = 0.0
                 aa_manual_exit = False
                 session_lost = False
+                if phone_ep['active']:
+                    log('phone episode cancel USB disconnected')
+                    phone_ep['active'] = False
+                    phone_until = time.time() + 3.0
                 usb_just_dropped = True
             prev_connected = connected
 
@@ -3421,7 +3480,7 @@ def main():
                 set_dis_xgrab(False)
                 camera_resume_at = 0.0
                 if not was_camera_up:
-                    recent_sw = (0.0 <= time.time() - last_stock_switch_ts <= 1.5) and (not aa_manual_exit)
+                    recent_sw = (0.0 <= time.time() - last_stock_switch_ts <= 1.5) and (not aa_manual_exit) and not phone_ep['active']
                     if user_active or recent_sw or (MODE in ('aa', 'cp') and auto_activate_pending):
                         camera_resume_pending = True
                         auto_activate_pending = False
@@ -3441,6 +3500,10 @@ def main():
                     state['trigger_activate'] = False
                     state['trigger_deactivate'] = False
                     libx.XSync(dpy, 0)
+                if phone_ep['active']:
+                    phone_ep['active'] = False
+                    phone_until = time.time() + 3.0
+                    log('phone episode cancel AppCamera')
                 resume_appnavi('AppCamera active')
                 time.sleep(0.04)
                 continue
@@ -3471,8 +3534,37 @@ def main():
                         log('auto-resuming %s after AppCamera exit' % MODE)
                         state['trigger_activate'] = True
 
+            now_phone = time.time()
+            trace = state.get('key_trace', 'code=-')
+            if top_stock_cls != last_cls:
+                label = 'stock cls (idle)' if not user_active and phone_ep['active'] else 'stock cls'
+                log('%s: %s -> %s %s' % (label, last_cls or '-', top_stock_cls or '-', trace))
+                last_cls = top_stock_cls
+            phone_resume = False
+            if phone_ep['active']:
+                manual = aa_manual_exit or state.get('manual_key_ts', 0) >= phone_ep['start']
+                cancel = (camera_resume_pending or manual or user_active or
+                          state['trigger_deactivate'])
+                decision = phone_decision(phone_ep, now_phone, top_stock_cls,
+                                          state.get('phone_end_hint_ts', 0), cancel, allow_away)
+                phone_resume = (decision in ('hint', 'away') and usb_miss_since == 0.0 and
+                                bool(cur_stock_full) and not stock_media_up)
+                if decision == 'cancel' or phone_resume or (state['trigger_activate'] and top_stock_cls not in PHONE_CLASSES):
+                    phone_ep['active'] = False
+                    phone_until = now_phone + 3.0
+                    if phone_resume:
+                        log('phone episode end -> auto-resume armed (hint=%d)' % int(decision == 'hint'))
+                        auto_activate_pending = True
+                    else:
+                        log('phone episode cancel cls=%s manual=%d age=%.1f %s' %
+                            (top_stock_cls, int(bool(manual)), now_phone - phone_ep['start'], trace))
+            if top_stock_cls in PHONE_CLASSES and MODE == 'aa':
+                state['trigger_activate'] = False
+                auto_activate_pending = False
+
             # Handle clean exit requested by DIS HOME / MAP hard key (both button-activated and OEM Media-hosted CP!)
             if state['trigger_deactivate']:
+                log('trigger_deactivate cls=%s %s' % (top_stock_cls, trace))
                 state['trigger_deactivate'] = False
                 if user_active:
                     user_active, host_mapped, init_mapped, marker_mapped, video_was_live, last_deactivate_ts = deactivate(
@@ -3491,7 +3583,7 @@ def main():
             # Auto-activate AA/CarPlay once on fresh LIVE connect (usb_miss_since == 0.0 prevents dead-bus thrashing!)
             if auto_activate_pending and cur_stock_full and (not camera_resume_pending) and (usb_miss_since == 0.0):
                 if (not user_active) and (not stock_media_up):
-                    log('auto-activating %s on connect' % MODE)
+                    log('auto-activating aa after phone call' if phone_resume else 'auto-activating %s on connect' % MODE)
                     state['trigger_activate'] = True
                 auto_activate_pending = False
 
@@ -3507,6 +3599,9 @@ def main():
                     with _navi_lock:
                         navi_state['hold'] = 0.0
                     user_active = True
+                    if phone_ep['active']:
+                        phone_ep['active'] = False
+                        phone_until = time.time() + 3.0
                     state['user_active'] = True
                     just_activated = True
                     vr_intercept_active = False
@@ -3531,7 +3626,13 @@ def main():
             if user_active and (not just_activated):
                 cur_set = set(cur_stock_full)
                 stock_changed = (cur_set != bg_stock_wins) or stock_above_marker
-                if stock_changed and (time.time() < activate_grace_until) and (top_stock_cls != 'AppHomeMenu'):
+                dis_allowed = (not phone_ep['active'] and now_phone >= phone_until and
+                               (MODE != 'aa' or now_phone - state.get('phone_call_ts', 0) >= 3.0))
+                if stock_changed:
+                    log('dis_absorbs=%d cls=%s %s' % (int(dis_allowed and state['ui_shown'] and
+                        dis_absorbs(top_stock_cls, bool(cur_stock_full)) and
+                        0 <= now_phone - state['last_dis_input_ts'] <= 1.8), top_stock_cls, trace))
+                if stock_changed and (time.time() < activate_grace_until) and (top_stock_cls != 'AppHomeMenu') and top_stock_cls not in PHONE_CLASSES:
                     # Stock window finishing settle during first 350ms after activation (never absorb explicit HOME!)
                     if real_video and real_video_viewable:
                         libx.XMapRaised(dpy, real_video)
@@ -3608,7 +3709,7 @@ def main():
                     if cur_stock_full:
                         marker_mapped = place_marker(cur_stock_full[-1])
                     stock_changed = False
-                elif stock_changed and MODE in ('aa', 'cp') and state['ui_shown'] and dis_absorbs(top_stock_cls, bool(cur_stock_full)) and (0.0 <= time.time() - state['last_dis_input_ts'] <= 1.8):
+                elif stock_changed and MODE in ('aa', 'cp') and state['ui_shown'] and dis_allowed and dis_absorbs(top_stock_cls, bool(cur_stock_full)) and (0.0 <= time.time() - state['last_dis_input_ts'] <= 1.8):
                     # DIS jog click/back/tilt also reached a hidden background OEM app: keep AA on top (see dis_absorbs).
                     # Only while AA is on screen: during the 3s grace the driver sees, and controls, the stock UI.
                     log('absorbed background stock switch (cls=%s) within 1.8s of DIS input' % (top_stock_cls or 'unknown'))
@@ -3629,6 +3730,10 @@ def main():
                     vr_intercept_active = False
                     nvol_mapped, last_nvol_raise_ts = set_nvol(False, top_view_win)
                     last_stock_switch_ts = last_deactivate_ts
+                    if phone_enabled and top_stock_cls in PHONE_CLASSES:
+                        phone_ep = dict(active=True, start=now_phone, since=now_phone, cls=top_stock_cls)
+                        log('phone episode start (cls=%s) call_ts=%.3f' %
+                            (top_stock_cls, state.get('phone_call_ts', 0.0)))
                     if home_up:
                         aa_manual_exit = True
                 elif cp_exit_requested:
@@ -3639,7 +3744,7 @@ def main():
                 elif video_was_live and (not real_video_viewable):
                     # Real AA Exit unmaps video (real_video != 0); decoder restart/fallback destroys window (real_video == 0).
                     # Hold host_win + init_win for up to 3.0s on real_video == 0 so fallback recovers seamlessly!
-                    if real_video != 0:
+                    if video_exit_now(real_video, vid_lost_since):
                         vid_lost_since = 0.0
                         user_active, host_mapped, init_mapped, marker_mapped, video_was_live, last_deactivate_ts = deactivate(
                             'video unmapped (AA Exit pressed)')
@@ -3671,10 +3776,12 @@ def main():
                                 vid_lost_since = 0.0
                                 vid_grace_extend = 0
                                 user_active, host_mapped, init_mapped, marker_mapped, video_was_live, last_deactivate_ts = deactivate(
-                                    '%s session dropped' % MODE.upper())
+                                    'video unmapped (AA Exit pressed)' if real_video else '%s session dropped' % MODE.upper())
                                 vr_intercept_active = False
                                 nvol_mapped, last_nvol_raise_ts = set_nvol(False, top_view_win)
-                                if MODE in ('aa', 'cp'):
+                                if real_video:
+                                    aa_manual_exit = True
+                                elif MODE in ('aa', 'cp'):
                                     session_lost = True
                                     if MODE == 'aa' or (not aa_manual_exit):
                                         auto_activate_pending = True

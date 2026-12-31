@@ -318,7 +318,7 @@ function Test-DrivePartition([string]$Root) {
         }
         if ($part.Offset -eq 0) {
             Write-Err "MBR 파티션 테이블이 없는 Superfloppy 상태(Offset=0, MbrType=$($part.MbrType)) -> 차량 인식 불가!"
-            Write-Warn "Compare-Fix-SD.cmd 를 실행해 정상 MBR 파티션(Offset=4MB, FAT32 16KB)으로 재구성하세요."
+            Write-Warn "legacy\Compare-Fix-SD.cmd 를 실행해 정상 MBR 파티션(Offset=4MB, FAT32 16KB)으로 재구성하세요."
             return $false
         }
         if ($part.MbrType -notin @(11, 12)) {
@@ -535,7 +535,7 @@ function Invoke-Apply([string]$Root) {
         } else {
             Write-Err "기존 AppUpgrade가 순정 ELF가 아니며, 순정 백업(AppUpgrade.stock.bak)도 없습니다."
             Write-Warn "이대로 덮어쓰면 나중에 순정 AppUpgrade 복원이 불가능한 상태가 되므로 작업을 중단합니다."
-            Write-Host "  -> 먼저 recover 패키지(Patch-Recover-SD.cmd)로 순정 복원하거나, 순정 AppUpgrade 를 확보한 뒤 다시 시도하세요." -ForegroundColor Yellow
+            Write-Host "  -> 먼저 recover 패키지(legacy\Patch-Recover-SD.cmd)로 순정 복원하거나, 순정 AppUpgrade 를 확보한 뒤 다시 시도하세요." -ForegroundColor Yellow
             throw "복원 불가 상태 방지를 위해 패치 적용을 중단했습니다 (AppUpgrade.stock.bak 없음)."
         }
     } else {
@@ -616,7 +616,7 @@ function Invoke-Restore([string]$Root) {
     if (-not (Test-Path -LiteralPath $bakDst -PathType Leaf)) {
         Write-Err "AppUpgrade.stock.bak 이 없어 순정 AppUpgrade 를 복원할 수 없습니다."
         Write-Warn "SD의 패치 스크립트(AppUpgrade)가 그대로 남아 있으므로 '복원 완료'가 아닙니다. 작업을 중단합니다."
-        Write-Host "  -> 해결 1: recover 패키지의 Patch-Recover-SD.cmd 를 실행하세요." -ForegroundColor Yellow
+        Write-Host "  -> 해결 1: recover 패키지의 legacy\Patch-Recover-SD.cmd 를 실행하세요." -ForegroundColor Yellow
         Write-Host "  -> 해결 2: recover 폴더의 AppUpgrade 파일 1개를 SD카드 루트에 복사한 뒤 차량에서 [업데이트] 1회." -ForegroundColor Yellow
         Write-Host "     (recover/AppUpgrade 하나로 차량 내부 + SD 패치를 모두 정리할 수 있습니다)" -ForegroundColor Yellow
         throw "순정 복원 실패: AppUpgrade.stock.bak 없음 (recover/AppUpgrade 폴백 필요)."
@@ -637,7 +637,7 @@ function Invoke-Restore([string]$Root) {
     Write-Host "  SD카드만 순정 복원 완료 (차량 내부는 아직 패치 상태!)" -ForegroundColor Yellow
     Write-Host "  /rw_data/aahu·dhcp·imirror 와 myip.sh 시작 훅은 그대로 남아 있으므로" -ForegroundColor Yellow
     Write-Host "  재시동해도 Android Auto / CarPlay 가 계속 실행됩니다." -ForegroundColor Yellow
-    Write-Host "  차량 내부까지 완전히 제거하려면 recover 패키지의 Patch-Recover-SD.cmd 를 실행하고" -ForegroundColor Yellow
+    Write-Host "  차량 내부까지 완전히 제거하려면 recover 패키지의 legacy\Patch-Recover-SD.cmd 를 실행하고" -ForegroundColor Yellow
     Write-Host "  차량에서 [홈 > 설정 > 시스템 정보 > 업데이트] 1회를 누르세요." -ForegroundColor Yellow
     Write-Host "============================================================" -ForegroundColor Yellow
 }
@@ -653,8 +653,8 @@ try {
     if ($Action -eq 'menu') {
         Write-Host "`n대상 경로: $root" -ForegroundColor White
         Write-Host "  [1] CarPlay + Android Auto 패치 적용 (추천)"
-        Write-Host "  [2] 완전 순정 복원 (SD카드 + 차량 내부 — 차량 [업데이트] 1회 필요)"
-        Write-Host "  [3] SD카드 패치 상태 / 파티션 / MD5 무결성 점검만 하기"
+        Write-Host "  [4] 완전 순정 복원 (SD카드 + 차량 내부 — 차량 [업데이트] 1회 필요)"
+        Write-Host "  [2] SD카드 패치 상태 / 파티션 / MD5 무결성 점검만 하기"
         Write-Host "  [4] 정상 SD카드와 비교 진단 / MBR 재파티셔닝 복구 (Compare-Fix-SD)"
         Write-Host "  [0] 종료"
         $choice = Read-Host "`n번호를 선택하세요"

@@ -83,4 +83,22 @@
 |  |  |  |  |
 |  |  |  |  |
 
-로그 확인: [매뉴얼 [2]](install-and-recovery-manual.md#2-로그-수집--check-logs-판정) — `[업데이트]` 1회 → `Collect-Logs.cmd` → `Check-Logs.cmd`
+로그 확인: [매뉴얼 [2]](install-and-recovery-manual.md#2-로그-수집--check-logs-판정) — `[업데이트]` 1회 → `DH-Patcher.cmd [3]` → `sd_patch\legacy\Check-Logs.cmd`
+
+## 실차 2차 계측 (주차 상태)
+
+- [ ] U1 발신·수신 각각 핸들 종료와 상대방 종료를 구분한다. 통화 화면을 AA가 가리지 않는지, `stock cls (idle)` 전환 및 62 입력 후 2~5초 내 AA 복귀 여부를 적는다. 종료 키 없는 복귀는 기본 꺼짐이다. `AAHU_PHONE_RETURN_AWAY=1`은 홈 8초 후 복귀하는 실험 옵션이다. `AA_INSTALL/disable-phone-auto-return`으로 자동 복귀를 끈다.
+- [ ] 재진입 시 9초 grace 안에 잘못된 Exit가 없는지 확인한다. 정차 5분 후 안내 유지, 안내 종료 때 CLEAR, 재시작 시 `turn waiting dist`와 다음 HUD TX 사이 시간을 적는다.
+- [ ] U3 라디오·USB·BT를 각각 1분씩 유지하고 통화도 기록한다. `stock 0x0114 observed`의 b0와 src 채널, 계기판 표시를 대조한다. `AAHU_CLUSTER_YIELD_IGNORE_B0=0x08`이 기본이며 0x12는 확인 전까지 양보한다. `AAHU_HUD_IDLE_CLEAR_S=1800`은 종료 후 잔여 상태, `AAHU_MEDIA_PAUSE_CLEAR_S=600`은 일시정지에 적용한다.
+- [ ] U4 키를 각각 한 번씩 누르고 시각·AA 반응·순정 반응을 함께 적는다. keyobs의 code/key_ts와 dis_absorbs, trigger_deactivate, 순정 창 변화를 연결한다.
+
+| event1 코드 | 예상 동작 | AA / 순정 관찰 |
+|---|---|---|
+| 61 / 62 | 통화 / 종료 추정, 순정 전용 | |
+| 63 / 64 / 65 | 순정 전용, 기능 미확정 | |
+| 59 / 82 / 36 | 음성 / 선택 / 뒤로 | |
+| 72 / 80 / 75 / 77 | 위 / 아래 / 왼쪽 / 오른쪽 | |
+| 37 / 33 | 홈 / 지도, AA 이탈 | |
+
+- [ ] U6 첫 실행과 재실행 각각 cp-appupgrade.log의 `logsave 1/5`부터 `5/5`, done까지 시간 차를 기록한다. 로그 저장 완료와 최종 설치 결과를 따로 확인한다. SD 루트 `no-logsave-banner`는 진행 배너만 끈다.
+- [ ] 후방카메라 우선 표시와 안내음 뒤 원래 오디오 복귀를 확인한다. 로그는 DH-Patcher.cmd [3]으로 수집한다.

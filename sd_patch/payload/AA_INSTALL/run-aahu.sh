@@ -56,7 +56,7 @@ load_aahu_conf() {
     PATH="$_sp"
     for _k in AAHU_TOUCH AAHU_SCREEN AAHU_DPI AAHU_APP AAHU_MIXVIDEO AAHU_XV_PORT DH_XV_PORT AAHU_VIDEO \
               LIBVA_DRIVER_NAME AAHU_VOICE_DEV AAHU_MIC_DEV AAHU_NAVI_MUTE AAHU_QUIET AAHU_HUD_TX AAHU_HUD_LOG AAHU_LOG \
-              AAHU_MIX_TAIL_MS; do
+              AAHU_PHONE_RETURN_AWAY AAHU_HUD_IDLE_CLEAR_S AAHU_CLUSTER_YIELD_IGNORE_B0 AAHU_MEDIA_PAUSE_CLEAR_S AAHU_MIX_TAIL_MS; do
       eval "_set=\${$_k+set}; _val=\${$_k-}"
       if [ "$_set" = "set" ]; then
         _esc=$(printf '%s' "$_val" | LC_ALL=C sed "s/'/'\\\\''/g")
@@ -69,6 +69,7 @@ load_aahu_conf() {
 }
 load_aahu_conf "$D/aahu.conf"
 load_aahu_conf /navi/AA_INSTALL/aahu.conf
+export AAHU_PHONE_RETURN_AWAY AAHU_HUD_IDLE_CLEAR_S AAHU_CLUSTER_YIELD_IGNORE_B0 AAHU_MEDIA_PAUSE_CLEAR_S
 [ -n "${AAHU_DPI:-}" ] && export AAHU_DPI
 [ -n "${AAHU_MIXVIDEO:-}" ] && export AAHU_MIXVIDEO
 [ -n "${AAHU_HUD_TX:-}" ] && export AAHU_HUD_TX

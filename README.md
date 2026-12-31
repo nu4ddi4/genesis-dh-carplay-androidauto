@@ -1,5 +1,10 @@
 # 제네시스 DH 9.2" 안드로이드 오토 & 무선 카플레이 설치
 
+
+**PC 시작 방법**은 [DH-Patcher.cmd](DH-Patcher.cmd) 실행 후 [1] 패치 적용, [2] 상태·무결성 점검, [3] 로그 수집 + 즉시 판정, [4] 완전 순정 복원 중 선택입니다. [배포와 업데이트 안내](README.txt)를 확인하세요.
+
+빌드 시 깨끗한 Git 작업 폴더에서 루트 `VERSION`을 배포 태그와 일치시킨 다음 `python3 tools/build-release.py ../dh-release`를 실행합니다. 전체 ZIP, 선택형 `DH-Patcher-Online.cmd`, `SHA256SUMS.txt`가 생성됩니다. ZIP 내부에는 온라인 스크립트를 넣지 않습니다. 온라인 스크립트는 이 레이아웃이 없는 이전 릴리즈를 실행하지 않습니다.
+
 2014~2015 제네시스 DH 9.2" DIS 2세대 순정 내비의 **순정 기능(지도·후방카메라·라디오·블루링크)을 그대로 유지**하면서 **유선 Android Auto**, **무선 Apple CarPlay(CarLinkit 동글)**, **동글 없는 아이폰 USB 화면 미러링(보기 전용)**을 쓰게 해 주는 비공식 패치입니다.
 
 | 대상 | 브랜치 | 버전 | 업스트림 |
@@ -9,7 +14,7 @@
 > [!CAUTION]
 > **비공식 패치입니다.** 개인 연구·취미 목적으로 공개되며, 다운로드·설치·사용으로 발생하는 모든 민·형사상 법적 책임, 차량/기기 오동작·손상, 보증 제한 및 사고에 대한 책임은 전적으로 사용자 본인에게 있습니다. **반드시 안전한 정차 상태에서만 설정·조작하세요.** (면책·라이선스는 맨 아래 접어 둔 블록 참고)
 >
-> **`dist/`는 쓰지 마세요.** `androidauto/car/dist/`·`carplay/car/dist/`는 2026-12-22 구버전이며 `DEPRECATED.txt`가 붙어 있습니다. **페이로드 정본은 `sd_patch/payload/` 하나뿐**입니다(`AppUpgrade`, `AA_INSTALL`, `CP_INSTALL`, `IM_INSTALL`). SD에는 `Patch-SD.cmd`로만 반영하고, `androidauto/car` 소스 폴더를 SD에 직접 넣지 마세요.
+> **`dist/`는 쓰지 마세요.** `androidauto/car/dist/`·`carplay/car/dist/`는 2026-12-22 구버전이며 `DEPRECATED.txt`가 붙어 있습니다. **페이로드 정본은 `sd_patch/payload/` 하나뿐**입니다(`AppUpgrade`, `AA_INSTALL`, `CP_INSTALL`, `IM_INSTALL`). SD에는 `DH-Patcher.cmd`로만 반영하고, `androidauto/car` 소스 폴더를 SD에 직접 넣지 마세요.
 >
 > ✅ **안심하세요**: 사용 중인 내비 SD카드를 포맷하지 않으며 지도 파일은 전혀 건드리지 않습니다. 원할 때 순정 상태로 되돌릴 수 있습니다. *(SD카드와 차량 내부를 모두 지우는 완전 복원은 차량 `업데이트` 1회가 포함됩니다 — 아래 「원래 순정 상태로 되돌리기」 참고)*
 
@@ -24,8 +29,8 @@
 
 ## ⚡ 빠른 시작 (3단계)
 
-1. **SD 백업** — 차에서 쓰던 순정 내비 SD를 PC에 꽂아 루트를 폴더째 백업(최소 `.lge.upgrade.xml`, `GENESIS_DH_2014_DIS_Bluelink.ver`, `AppUpgrade` 3파일). 받은 ZIP은 통째로 풀어 `sd_patch`와 `recover`가 같은 상위 폴더에 나란히 오게 한다 — 이 저장소(`needs-car-test`) ZIP은 `sd_patch\`·`recover\`가 함께 든 구조이고, 업스트림 `PAPA-H` Release ZIP은 `Patch-SD.cmd`·`payload\`가 ZIP 루트에 오는 평탄 구조다.
-2. **PC에서 패치** — `sd_patch\Patch-SD.cmd` → **`1`** (`CarPlay + Android Auto 패치 적용`) → `>>> 검증 결과: SD카드 패치 정상 (PASS) <<<` 확인 → `Patch-SD.cmd` → **`3`**으로 한 번 더 확인 → **하드웨어 안전하게 제거** 후 SD 분리.
+1. **SD 백업** — 차에서 쓰던 순정 내비 SD를 PC에 꽂아 루트를 폴더째 백업(최소 `.lge.upgrade.xml`, `GENESIS_DH_2014_DIS_Bluelink.ver`, `AppUpgrade` 3파일). 받은 ZIP은 통째로 풀어 `sd_patch`와 `recover`가 같은 상위 폴더에 나란히 오게 한다
+2. **PC에서 패치** — `DH-Patcher.cmd` → **`1`** (`CarPlay + Android Auto 패치 적용`) → `>>> 검증 결과: SD카드 패치 정상 (PASS) <<<` 확인 → `DH-Patcher.cmd` → **`2`**으로 한 번 더 확인 → **하드웨어 안전하게 제거** 후 SD 분리.
 3. **차량에서 설치** — SD를 내비 슬롯에 꽂고 **주차 + 시동 ON** 상태에서 **`홈 > 설정 > 시스템 정보 > 업데이트` 1회** → 초록색 `DH CarPlay + AA PATCH INSTALLED OK!` / `Build: aahu 2026-12-29 R1.1.2 (v8.4)` → 재시동.
 
 - **받는 곳**: 이 fork(`nu4ddi4/genesis-dh-carplay-androidauto`)에는 Releases가 없고 기본 브랜치 `main`은 업스트림 R1.1.1 원본입니다. 반드시 **[`needs-car-test` 브랜치](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/tree/needs-car-test)를 선택한 뒤** `<> Code` → `Download ZIP`(또는 [needs-car-test.zip](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/archive/refs/heads/needs-car-test.zip))으로 받으세요.
@@ -63,7 +68,7 @@
 | **핸들 이전/다음곡 · 재생/정지** | ❌ 미매핑 | `dh-ui.py`에 AA 키코드 매핑 없음 — [실차 기능 테스트 체크리스트](docs/car-feature-checklist.md)에서 확인 후 매핑 추가 대상 |
 | **안내음 믹스 · 순정 음성 겹침 차단** | ✅ | 순정 내비 음량 연동, 안내음 종료 ~1초 내 원복. AA/CarPlay 화면 중 순정 내비 음성 차단·HUD 아이콘 숨김, `AppNavi` nice +10 |
 | **내장 마이크** | 🔧 진행 중 | 차량 I2S 마이크(`aa-mic.sh`/`cp-mic.sh`). BT 직결 모드(`DHCP_BT_AUDIO=1`)는 순정 HFP 마이크 |
-| **순정 복원** | ✅ | `Patch-SD [2]` + 차량 `[업데이트]` 1회 → `DH FACTORY STOCK RESTORED OK!` |
+| **순정 복원** | ✅ | `DH-Patcher.cmd [4]` + 차량 `[업데이트]` 1회 → `DH FACTORY STOCK RESTORED OK!` |
 
 ## 🔎 실차 로그 점검 (Windows)
 
@@ -71,8 +76,8 @@
 
 | 입력 | 실행 방법 | 결과 |
 |---|---|---|
-| 내비 SD카드 | [Collect-Logs.cmd](sd_patch/Collect-Logs.cmd) 더블클릭 | 창에 결과 표시, ZIP에 `diagnostics.txt`와 수집 범위 `coverage.txt` 포함 |
-| 기존 DH 로그 ZIP | [Check-Logs.cmd](sd_patch/Check-Logs.cmd)에 ZIP을 끌어 놓거나 더블클릭 후 선택 | 원본 ZIP을 변경하지 않고 창에 결과 표시 |
+| 내비 SD카드 | [DH-Patcher.cmd](DH-Patcher.cmd) → [3] | 즉시 판정, ZIP에 diagnostics.txt와 coverage.txt 포함 |
+| 기존 DH 로그 ZIP | [기존 ZIP 판정](sd_patch/legacy/Check-Logs.cmd)에 ZIP을 끌어 놓거나 더블클릭 후 선택 | 원본 ZIP을 변경하지 않고 결과 표시 |
 
 - 차량에는 기존 로그 수집만 유지됩니다. SD가 읽기 전용이면 SD 사본이 최신 상태가 아닐 수 있습니다. 수집 시각과 파일명을 먼저 확인하세요.
 - `WARN`은 오류나 불완전한 기록, `SEEN`은 동작 기록, `UNKNOWN`은 판단 근거 부족입니다. AA 연결, 영상, HUD, 안내음, 설치·복구를 해당 파일에서 검사합니다. 이전 로그와 복구 전 사본은 분리하며 합산하지 않습니다.
@@ -86,7 +91,7 @@
 
 1. 주행 후 시동을 끄기 전에 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`** 를 1번 누릅니다. *(순정 지도 보호를 위해 주행 중에는 SD에 쓰지 않고, 정차 후 업데이트 시 최신 로그를 SD로 안전하게 복사합니다)*
 2. 차량에서 뺀 SD카드를 PC에 꽂습니다.
-3. `sd_patch` 폴더 안의 **`Collect-Logs.cmd`** 를 더블클릭합니다.
+3. 루트의 **DH-Patcher.cmd**를 열어 **[3] 로그 수집 + 즉시 판정**을 선택합니다.
    * 바탕화면에 **`DH_Logs_날짜.zip`** 파일이 자동 생성됩니다. *(휴대폰 시리얼·블루투스/MAC 주소·IP·이메일·휴대폰 번호·토큰 값은 자동 가림 처리)*
    * ⚠️ **자동 가림은 완전하지 않습니다.** 로그에는 목적지·도로명·곡명 같은 사용 정보, `myip.sh` 내용, 실행 중인 앱(`ps`) 목록 등이 남아 있을 수 있으니 **공개 이슈에 올리기 전 ZIP 내용을 한 번 확인**해 주세요.
 4. 이 페이지 위쪽 **`Issues`** → **`New issue`** → **`🐛 버그 제보 / 차량 로그 제출`** 클릭 후, 바탕화면의 ZIP 파일 1개를 글쓰기 창에 끌어다 놓아주세요!
@@ -102,8 +107,8 @@
 * 차에서 잘 쓰던 순정 내비게이션 SD카드를 빼서 PC에 꽂습니다.
 
 ### 3단계. 자동 패치 실행
-1. 압축 푼 폴더 안의 **`sd_patch`** 폴더를 엽니다. *(저장소 ZIP은 이 안에 `sd_patch\`가 있고, 업스트림 Release ZIP만 평탄 구조라 `Patch-SD.cmd`가 바로 보입니다)*
-2. **`Patch-SD.cmd`** 를 더블클릭합니다. *(파란 창 "Windows의 PC 보호"가 뜨면 `추가 정보` → `실행` 클릭)*
+1. 압축을 푼 최상위 폴더를 엽니다.
+2. **DH-Patcher.cmd**를 더블클릭합니다.
 3. 검은 창이 뜨면 키보드에서 **`1`** 을 누르고 **엔터(Enter)** 를 누릅니다.
 
 ### 4단계. 완료 확인 후 SD카드 뽑기
@@ -173,13 +178,13 @@
 <details>
 <summary>↩️ 원래 순정 상태로 되돌리기 (완전 복원 · 이전 버전 롤백)</summary>
 
-> ⚠️ **중요**: `Patch-SD.cmd → [2]`만 실행하고 차량 `업데이트`를 하지 않으면 **SD카드만** 정리되고 차량 내부(`/rw_data/aahu`·`dhcp`·`imirror`, `myip.sh` 시작 훅)는 그대로 남아 **재시동해도 AA/CarPlay가 계속 실행**됩니다. 아래 3~4단계까지 꼭 진행하세요.
+> ⚠️ **중요**: `DH-Patcher.cmd → [4]`만 실행하고 차량 `업데이트`를 하지 않으면 **SD카드만** 정리되고 차량 내부(`/rw_data/aahu`·`dhcp`·`imirror`, `myip.sh` 시작 훅)는 그대로 남아 **재시동해도 AA/CarPlay가 계속 실행**됩니다. 아래 3~4단계까지 꼭 진행하세요.
 
-1. SD카드를 PC에 꽂고 **`Patch-SD.cmd`** 를 더블클릭합니다.
-2. 키보드에서 **`2`** (완전 순정 복원)를 누르고 **엔터**를 누릅니다.
+1. SD카드를 PC에 꽂고 **`DH-Patcher.cmd`** 를 더블클릭합니다.
+2. 키보드에서 **`4`** (완전 순정 복원)를 누르고 **엔터**를 누릅니다.
    * 저장소 ZIP의 `sd_patch\` 옆에 함께 들어 있는 `recover\AppUpgrade`를 SD카드 루트에 배치하고, 패치 폴더(`AA_INSTALL`/`CP_INSTALL`/`IM_INSTALL`)와 패치 로그를 SD에서 정리합니다. (`DH_LOGS\`와 `AppUpgrade.stock.bak`은 보존되며, 차량 복원 시 순정 `AppUpgrade.stock.bak`(ELF)을 `AppUpgrade` 자리로 되돌려 놓고 `.stock.bak`을 정리합니다)
    * 화면에 **`차량 완전 순정 복원 SD 준비 완료`** 안내가 뜨면 다음 단계로 진행합니다.
-   * `sd_patch` 폴더만 단독으로 꺼낸 경우(`recover` 폴더 없음)에는 **SD카드만** 복원됩니다(순정 `AppUpgrade.stock.bak` → `AppUpgrade`). 이때는 완료 문구에 `SD카드만 순정 복원 완료 (차량 내부는 아직 패치 상태!)` 경고가 표시되며, 차량 내부까지 지우려면 이 저장소 `needs-car-test`의 **[`recover\` 폴더](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/tree/needs-car-test/recover)**를 받아 그 안의 **`Patch-Recover-SD.cmd`** 를 실행하세요. (`AppUpgrade.stock.bak`이 없으면 복원하지 않고 오류로 중단합니다)
+   * 복원 파일이 없으면 런처가 중단됩니다. 전체 ZIP을 다시 풀고 [4]를 선택하세요.
 3. SD카드를 안전하게 제거해 차량 내비 슬롯에 꽂고 시동을 켭니다.
 4. 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`** 를 **1회** 누릅니다.
    * 초록색 **`DH FACTORY STOCK RESTORED OK!`** 배너가 뜨면 차량 내부 패치와 SD 패치 파일·`AppUpgrade`까지 모두 제거된 것입니다. 재시동하면 **100% 공장 순정**으로 돌아갑니다. *(복원 직전 로그는 `DH_LOGS\`에 보존)*
@@ -189,15 +194,15 @@
 
 > [!TIP]
 > **⏪ 이전 버전으로 되돌리기 / 완전 순정 복원 (`recover`)**
-> * **업스트림 원본(구버전)으로 롤백**: 업스트림 `PAPA-H`의 **[전체 릴리즈 목록](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases)**(예: [`R1.0.1`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.1) · [`R1.0.0`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.0))에서 원하는 버전의 ZIP(평탄 구조 — `Patch-SD.cmd`가 루트)을 받아 `Patch-SD.cmd` → **`1`** 실행 후, 차량에서 **`업데이트` 1회** 누르면 즉시 해당 버전으로 돌아갑니다. *(이 fork의 `needs-car-test` 수정·`recover` 보강은 들어 있지 않은 업스트림 원본입니다)*
-> * **완전 순정 복원 (`recover`)**: 이 저장소 `needs-car-test`의 **[`recover\` 폴더](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/tree/needs-car-test/recover)**(`Patch-Recover-SD.cmd`·`patch-recover-sd.ps1`·`AppUpgrade`)를 통째로 받아 **`Patch-Recover-SD.cmd`** 를 실행(또는 `recover\AppUpgrade` 1개만 SD 최상위에 복사)한 뒤 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`를 1회** 누르면 차량 내부(`/rw_data`, `myip.sh`)와 SD카드 패치 파일이 모두 제거되어 **100% 공장 순정 상태**로 돌아갑니다. *(복원 전 기존 로그는 `DH_LOGS\`에 자동 보존)* 저장소 ZIP을 통째로 푼 경우에는 **`Patch-SD.cmd` → `2`** 만으로도 같은 완전 복원(내부 동봉 `recover\AppUpgrade` 배치)이 됩니다. *(업스트림 `PAPA-H`의 `recover` 릴리즈 `Genesis_DH_Recover_Stock.zip`은 구버전이라 훅 손상 복원·`AppUpgrade.stock.bak` 되돌리기 같은 최신 복원 보강이 없으므로 쓰지 마세요)*
+> * **업스트림 원본(구버전)으로 롤백**: 업스트림 `PAPA-H`의 **[전체 릴리즈 목록](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases)**(예: [`R1.0.1`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.1) · [`R1.0.0`](https://github.com/PAPA-H/genesis-dh-carplay-androidauto/releases/tag/R1.0.0))에서 원하는 버전의 ZIP(평탄 구조 — `DH-Patcher.cmd`가 루트)을 받아 `DH-Patcher.cmd` → **`1`** 실행 후, 차량에서 **`업데이트` 1회** 누르면 즉시 해당 버전으로 돌아갑니다. *(이 fork의 `needs-car-test` 수정·`recover` 보강은 들어 있지 않은 업스트림 원본입니다)*
+> * **완전 순정 복원 (`recover`)**: 이 저장소 `needs-car-test`의 **[`recover\` 폴더](https://github.com/nu4ddi4/genesis-dh-carplay-androidauto/tree/needs-car-test/recover)**(`legacy\Patch-Recover-SD.cmd`·`patch-recover-sd.ps1`·`AppUpgrade`)를 통째로 받아 **`legacy\Patch-Recover-SD.cmd`** 를 실행(또는 `recover\AppUpgrade` 1개만 SD 최상위에 복사)한 뒤 차량에서 **`홈` → `설정` → `시스템 정보` → `업데이트`를 1회** 누르면 차량 내부(`/rw_data`, `myip.sh`)와 SD카드 패치 파일이 모두 제거되어 **100% 공장 순정 상태**로 돌아갑니다. *(복원 전 기존 로그는 `DH_LOGS\`에 자동 보존)* 저장소 ZIP을 통째로 푼 경우에는 **`DH-Patcher.cmd` → `2`** 만으로도 같은 완전 복원(내부 동봉 `recover\AppUpgrade` 배치)이 됩니다. *(업스트림 `PAPA-H`의 `recover` 릴리즈 `Genesis_DH_Recover_Stock.zip`은 구버전이라 훅 손상 복원·`AppUpgrade.stock.bak` 되돌리기 같은 최신 복원 보강이 없으므로 쓰지 마세요)*
 
 </details>
 
 <details>
 <summary>🧭 로드맵 — 앞으로 개선할 내용</summary>
 
-> 여러분이 올려주시는 **`Collect-Logs.cmd` 차량 로그**를 바탕으로 우선순위를 정합니다. `R1.0.0`에서는 720p 무드롭(AA 20~30 FPS · CarPlay 19.3~20.0 FPS), CarPlay 자동 전환, `AppNavi nice +10` 안정화가 완료되었으며, 아래 항목을 후속 릴리즈(`R1.1.0+`)에서 이어서 개선합니다.
+> 여러분이 올려주시는 **`DH-Patcher.cmd [3]` 차량 로그**를 바탕으로 우선순위를 정합니다. `R1.0.0`에서는 720p 무드롭(AA 20~30 FPS · CarPlay 19.3~20.0 FPS), CarPlay 자동 전환, `AppNavi nice +10` 안정화가 완료되었으며, 아래 항목을 후속 릴리즈(`R1.1.0+`)에서 이어서 개선합니다.
 
 | 순서 | 개선할 것 | 지금 상태 | 다음 단계 |
 |---|---|---|---|
@@ -270,7 +275,7 @@
   * **안내 누락 순간의 소리 장치 점유자 기록 (`aahu.c`, `dhcp.c`)**: 재생 실패·안내 폐기 시점에 `pcmC0D0p`를 잡고 있는 프로그램을 별도 스레드에서 기록(최소 5초 간격).
   * **디코더 `-l nonref` + 계측 (`dh-h264dec.c`)**: 비참조 프레임만 루프필터를 생략(화질 영향 없음), 비참조 비율과 프레임당 슬라이스 수를 통계에 추가. 비참조 프레임이 없으면 속도 효과도 없음.
   * **CarPlay HUD 실험 스위치 (`dhcp.c`, 기본 꺼짐)**: `dhcp.conf`의 `DHCP_DASHINFO=5`로 동글에 길안내 정보를 요청. 동글에 저장되는 값이므로 되돌리려면 `1`로 한 번 연결.
-  * **진단 파일 분리**: 위 기록은 `bus-diag.log`에 따로 저장하고 SD `DH_LOGS`로 전체 복사, `Collect-Logs.cmd`에도 포함.
+  * **진단 파일 분리**: 위 기록은 `bus-diag.log`에 따로 저장하고 SD `DH_LOGS`로 전체 복사, `DH-Patcher.cmd [3]`에도 포함.
 
 * **실차 로그 3중 포렌식(Codex Astra 6.3 · Carbon · Opus 5.6) 10종 수정 (`v7.8`)**:
   * **CarPlay 화면 복귀·우선순위 수정 (`dhcp.c`, `dh-ui.py`)**: CarLinkit `VideoFocus` 명령 `500`(화면 회수)↔`501`(화면 부여) 반전 버그 수정 — 화면 복귀 시 `501`+`12(C_FRAME)` 송신 및 복귀 실패 시 `1.5 → 3 → 6초` 간격 재요청, 숨김 시 `500` 미송신으로 20초 USB 끊김 차단, `phone plugged` 및 3초 복구 자동 화면 우선순위 적용(AA와 동일).
@@ -309,7 +314,7 @@
 
 * **실차 로그 포렌식 반영 (`v7.3`)**: TMAP 도로명 교대 송신 시 HUD 잔여거리 막대 100% 리셋 완전 수정(실차 102개 샘플 리플레이 0건 검증) + 밀린 거리 최신 1건 병합 + 정차 중 순정 해제 개선, 순정 내비(`0x70`) ↔ AA 믹스 충돌 차단 + 안내 시작 `250ms` 무음 선행(Micom 221ms ON 지연 흡수 → 첫 음절 잘림 제거), `AppUpgrade` SD 읽기 오류 시 허위 초록 성공 배너 차단, `start-aa.sh` MMC/FAT/IO 커널 오류 분리 보존 및 비필터 상위 CPU(`Xorg` 등) 진단 추가.
 
-* **설치·안전성**: 순정 서명 펌웨어 무변조 설치, 원클릭 SD 패처(`Patch-SD.cmd`)·순정 복원·MD5 자동 검증, 설치 완료 4초 초록 배너, 부팅 시 SD 자동 동기화, `Collect-Logs.cmd` 원클릭 로그 수집기(시리얼 자동 마스킹) 추가.
+* **설치·안전성**: 순정 서명 펌웨어 무변조 설치, 원클릭 SD 패처(`DH-Patcher.cmd`)·순정 복원·MD5 자동 검증, 설치 완료 4초 초록 배너, 부팅 시 SD 자동 동기화, `DH-Patcher.cmd [3]` 원클릭 로그 수집기(시리얼 자동 마스킹) 추가.
 * **연결 안정화**: Linux 2.6.37 USB 단일 URB(`16KB`) 패치로 반복 끊김(`-121`/`-99`) 해결, 삼성 폰 40초 워치독 자동 해제, 실경과시간 `11초` USB 디바운스, CarPlay 깨진 비디오 싱크 자동 복구(`C_FRAME`).
 * **화면·FPS·터치 최적화**: Intel EMGD 상단 핑크 깨짐 해소(`xvimagesink sync=false qos=false`), AA 720p `30 FPS`·`max_unacked=3`·H.264 AUD 즉시 플러시·`ffdec_h264 max-threads=2` 자동 감지·5초 주기 실측 FPS 계측 로그, CarPlay `30 FPS` 상향, 8ms 드래그 코얼레싱 + **2핑거 핀치 줌(멀티터치)** + 듀얼 디스플레이 앞좌석 터치 보정.
 * **순정 HUD 실시간 연동**: 제네시스 DH `0x0115`/`0x0123`/`0x049B` 규격 역분석 완료 — 좌·우회전/유턴/회전교차로(`30~46`)/진출입 화살표, 잔여거리·카운트다운 막대, 도로명 표시, 순정 내비 자동 양보 및 180초 신호대기 깜빡임 억제 *(ADAS/SCC CAN 송신 전면 차단)*.

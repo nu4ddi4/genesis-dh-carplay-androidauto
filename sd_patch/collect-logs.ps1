@@ -78,7 +78,6 @@ $stage = Join-Path $env:TEMP ("DH_Logs_" + [guid]::NewGuid().ToString("N"))
 $outDir = ""
 foreach ($cand in @(
     [Environment]::GetFolderPath("Desktop"),
-    $PSScriptRoot,
     $env:USERPROFILE,
     $env:TEMP
 )) {

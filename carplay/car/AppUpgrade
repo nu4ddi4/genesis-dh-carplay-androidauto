@@ -185,7 +185,21 @@ restore_sd_ro() {
   fi
   return 0
 }
-trap 'restore_sd_ro' EXIT INT TERM
+PROGRESS_PID=""
+PROGRESS_DIR=""
+stop_progress() {
+  if [ -n "$PROGRESS_PID" ]; then
+    kill "$PROGRESS_PID" 2>/dev/null || true
+    wait "$PROGRESS_PID" 2>/dev/null || true
+    PROGRESS_PID=""
+  fi
+  if [ -n "$PROGRESS_DIR" ]; then
+    rm -f "$PROGRESS_DIR/status"
+    rmdir "$PROGRESS_DIR" 2>/dev/null || true
+    PROGRESS_DIR=""
+  fi
+}
+trap 'stop_progress; restore_sd_ro' EXIT INT TERM
 [ -w "$SDROOT" ] || mount -o remount,rw "$SDROOT" 2>/dev/null
 [ -w "$SDROOT" ] && LOGSD="$SDROOT/cp-appupgrade.log"
 
@@ -201,25 +215,202 @@ if [ -n "$LOGSD" ] && [ ! -f "$SDROOT/dh-hwinfo.log" ]; then
   } > "$SDROOT/dh-hwinfo.log" 2>/dev/null
 fi
 
-# Append existing car logs & state to SD card (rotated at 512KB) so we always see exact car status
-if [ -n "$LOGSD" ]; then
-  if mkdir -p "$SDROOT/DH_LOGS" 2>/dev/null; then
-    [ -f /rw_data/aahu/op-latest.log ] && cp -f /rw_data/aahu/op-latest.log "$SDROOT/DH_LOGS/op-latest.log" 2>/dev/null
-    [ -f /rw_data/aahu/op-prev.log ] && cp -f /rw_data/aahu/op-prev.log "$SDROOT/DH_LOGS/op-prev.log" 2>/dev/null
-    # v7.9: complete key / VR / volume diagnosis files (not only a tail)
-    for bd in aahu dhcp; do
-      [ -f "/rw_data/$bd/bus-diag.log" ] && cp -f "/rw_data/$bd/bus-diag.log" "$SDROOT/DH_LOGS/bus-diag-$bd.log" 2>/dev/null
-    done
+# Show a on-screen X11 confirmation banner (pure-ASCII Python 2.6, non-fatal if no X11)
+show_banner() {
+  [ -x /usr/bin/python ] || return 0
+  B_OK="$1"; B_L1="$2"; B_L2="$3"
+  export DISPLAY=:0
+  for app in AppHomeMenu UIStateManagerDaemon AppStandBy; do
+    P=$(pidof "$app" 2>/dev/null | cut -d' ' -f1)
+    [ -n "$P" ] && [ -r "/proc/$P/environ" ] || continue
+    XAUTH=$(tr '\0' '\n' < "/proc/$P/environ" 2>/dev/null | sed -n 's/^XAUTHORITY=//p' | head -n 1)
+    [ -n "$XAUTH" ] && export XAUTHORITY="$XAUTH" && break
+  done
+  [ -z "${XAUTHORITY:-}" ] && [ -r /home/meego/.Xauthority ] && export XAUTHORITY=/home/meego/.Xauthority
+  B_EXEC=""
+  [ "$B_OK" = progress ] && B_EXEC=exec
+  $B_EXEC /usr/bin/python - "$B_OK" "$B_L1" "$B_L2" <<'PYEOF' >/dev/null 2>&1
+# -*- coding: utf-8 -*-
+import sys, time, ctypes
+try:
+    progress = sys.argv[1] == 'progress'
+    ok = (sys.argv[1] == '1')
+    l1 = sys.argv[2].encode('ascii', 'ignore')
+    l2 = sys.argv[3].encode('ascii', 'ignore')
+    libx = ctypes.CDLL('libX11.so.6')
+    c_ulong, c_long, c_void_p, c_int, c_char_p = ctypes.c_ulong, ctypes.c_long, ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p
+    class XSetWinAttr(ctypes.Structure):
+        _fields_ = [
+            ('background_pixmap', c_ulong), ('background_pixel', c_ulong),
+            ('border_pixmap', c_ulong), ('border_pixel', c_ulong),
+            ('bit_gravity', c_int), ('win_gravity', c_int), ('backing_store', c_int),
+            ('backing_planes', c_ulong), ('backing_pixel', c_ulong),
+            ('save_under', c_int), ('event_mask', c_long), ('do_not_propagate_mask', c_long),
+            ('override_redirect', c_int), ('colormap', c_ulong), ('cursor', c_ulong),
+        ]
+    class XWinAttr(ctypes.Structure):
+        _fields_ = [
+            ('x', c_int), ('y', c_int), ('width', c_int), ('height', c_int),
+            ('border_width', c_int), ('depth', c_int), ('visual', c_void_p),
+            ('root', c_ulong), ('c_class', c_int), ('bit_gravity', c_int),
+            ('win_gravity', c_int), ('backing_store', c_int),
+            ('backing_planes', c_ulong), ('backing_pixel', c_ulong),
+            ('save_under', c_int), ('colormap', c_ulong), ('map_installed', c_int),
+            ('map_state', c_int), ('all_event_masks', c_long),
+            ('your_event_mask', c_long), ('do_not_propagate_mask', c_long),
+            ('override_redirect', c_int), ('screen', c_void_p),
+        ]
+    class XClassHintGet(ctypes.Structure):
+        _fields_ = [('res_name', c_void_p), ('res_class', c_void_p)]
+    libx.XQueryTree.argtypes = [c_void_p, c_ulong, ctypes.POINTER(c_ulong), ctypes.POINTER(c_ulong), ctypes.POINTER(ctypes.POINTER(c_ulong)), ctypes.POINTER(ctypes.c_uint)]
+    libx.XGetWindowAttributes.argtypes = [c_void_p, c_ulong, ctypes.POINTER(XWinAttr)]
+    libx.XGetClassHint.argtypes = [c_void_p, c_ulong, ctypes.POINTER(XClassHintGet)]
+    libx.XFree.argtypes = [c_void_p]
+    def is_camera_up(dpy, root):
+        r = c_ulong(0); p = c_ulong(0); kids = ctypes.POINTER(c_ulong)(); n = ctypes.c_uint(0)
+        if not libx.XQueryTree(dpy, root, ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n)):
+            return False
+        found = False
+        try:
+            for i in range(n.value):
+                wa = XWinAttr()
+                if not libx.XGetWindowAttributes(dpy, kids[i], ctypes.byref(wa)) or wa.map_state != 2:
+                    continue
+                ch = XClassHintGet()
+                if libx.XGetClassHint(dpy, kids[i], ctypes.byref(ch)):
+                    try:
+                        c1 = ctypes.string_at(ch.res_class) if ch.res_class else b''
+                        c2 = ctypes.string_at(ch.res_name) if ch.res_name else b''
+                        if c1 == b'AppCamera' or c2 == b'AppCamera':
+                            found = True
+                            break
+                    finally:
+                        if ch.res_name: libx.XFree(ch.res_name)
+                        if ch.res_class: libx.XFree(ch.res_class)
+        finally:
+            if kids: libx.XFree(kids)
+        return found
+    libx.XOpenDisplay.argtypes = [c_char_p]; libx.XOpenDisplay.restype = c_void_p
+    libx.XDefaultScreen.argtypes = [c_void_p]; libx.XDefaultScreen.restype = c_int
+    libx.XDefaultDepth.argtypes = [c_void_p, c_int]; libx.XDefaultDepth.restype = c_int
+    libx.XDefaultRootWindow.argtypes = [c_void_p]; libx.XDefaultRootWindow.restype = c_ulong
+    libx.XWhitePixel.argtypes = [c_void_p, c_int]; libx.XWhitePixel.restype = c_ulong
+    libx.XCreateSimpleWindow.argtypes = [c_void_p, c_ulong, c_int, c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, c_ulong, c_ulong]
+    libx.XCreateSimpleWindow.restype = c_ulong
+    libx.XChangeWindowAttributes.argtypes = [c_void_p, c_ulong, c_ulong, ctypes.POINTER(XSetWinAttr)]
+    libx.XCreateGC.argtypes = [c_void_p, c_ulong, c_ulong, c_void_p]; libx.XCreateGC.restype = c_void_p
+    libx.XSetForeground.argtypes = [c_void_p, c_void_p, c_ulong]
+    libx.XFillRectangle.argtypes = [c_void_p, c_ulong, c_void_p, c_int, c_int, ctypes.c_uint, ctypes.c_uint]
+    libx.XDrawRectangle.argtypes = [c_void_p, c_ulong, c_void_p, c_int, c_int, ctypes.c_uint, ctypes.c_uint]
+    libx.XDrawString.argtypes = [c_void_p, c_ulong, c_void_p, c_int, c_int, c_char_p, c_int]
+    libx.XMapRaised.argtypes = [c_void_p, c_ulong]
+    libx.XUnmapWindow.argtypes = [c_void_p, c_ulong]
+    libx.XDestroyWindow.argtypes = [c_void_p, c_ulong]
+    libx.XSync.argtypes = [c_void_p, c_int]
+    libx.XCloseDisplay.argtypes = [c_void_p]
+    dpy = libx.XOpenDisplay(None)
+    if not dpy:
+        sys.exit(0)
+    scr = libx.XDefaultScreen(dpy)
+    depth = libx.XDefaultDepth(dpy, scr)
+    root = libx.XDefaultRootWindow(dpy)
+    white = libx.XWhitePixel(dpy, scr)
+    r, g, b = (0x1b, 0x5e, 0x20) if ok else (0xb7, 0x1c, 0x1c)
+    if progress:
+        r, g, b = 15, 44, 80
+    bg = (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)) if depth <= 16 else ((r << 16) | (g << 8) | b)
+    W, H = 680, 110
+    win = libx.XCreateSimpleWindow(dpy, root, 300, 140, W, H, 3, white, bg)
+    swa = XSetWinAttr(); swa.override_redirect = 1
+    libx.XChangeWindowAttributes(dpy, win, 1 << 9, ctypes.byref(swa))
+    gc = libx.XCreateGC(dpy, win, 0, None)
+    t0 = time.time()
+    deadline = t0 + (30.0 if progress else 1.8)
+    finished = False
+    while time.time() < deadline:
+        if progress:
+            if not os.path.isdir('/proc/' + sys.argv[3]):
+                break
+            with open(sys.argv[2]) as f:
+                l2 = f.readline(80).strip()
+            l1 = 'DH UPDATE - SAVING CAR LOGS'
+            if l2.startswith(('CAR LOGS SAVED', 'LOG SAVE FAILED')):
+                l1 = 'DH UPDATE - CONTINUING INSTALL'
+                if not finished:
+                    finished = True
+                    deadline = time.time() + 1.5
+        if is_camera_up(dpy, root):
+            break
+        libx.XMapRaised(dpy, win)
+        libx.XSetForeground(dpy, gc, bg)
+        libx.XFillRectangle(dpy, win, gc, 0, 0, W, H)
+        libx.XSetForeground(dpy, gc, white)
+        libx.XDrawRectangle(dpy, win, gc, 4, 4, W - 9, H - 9)
+        libx.XDrawString(dpy, win, gc, 36, 46, l1, len(l1))
+        libx.XDrawString(dpy, win, gc, 36, 78, l2, len(l2))
+        libx.XSync(dpy, 0)
+        time.sleep(0.25)
+    libx.XUnmapWindow(dpy, win)
+    libx.XDestroyWindow(dpy, win)
+    libx.XSync(dpy, 0)
+    libx.XCloseDisplay(dpy)
+except Exception:
+    pass
+PYEOF
+}
+
+say_progress() {
+  [ -z "$PROGRESS_DIR" ] || printf '%s\n' "$1" > "$PROGRESS_DIR/status"
+}
+log_step() {
+  STEP=$1
+  log "logsave $STEP/5 $2 elapsed=$(($(date +%s) - T0))s"
+  say_progress "SAVING CAR LOGS $STEP/5"
+}
+save_error() {
+  SAVE_FAILED=1
+  log "logsave step $STEP failed: $1"
+}
+count_log() {
+  size=$(wc -c < "$1" 2>/dev/null) || { save_error "$1"; return; }
+  FILES=$((FILES + 1))
+  BYTES=$((BYTES + size))
+}
+copy_log() {
+  [ -f "$1" ] || return 0
+  if cp -f "$1" "$2" 2>/dev/null; then count_log "$2"; else save_error "$2"; fi
+}
+save_car_logs() {
+  T0=$(date +%s)
+  FILES=0; BYTES=0; SAVE_FAILED=0
+  if [ ! -f "$SDROOT/no-logsave-banner" ] && [ -x /usr/bin/python ] && mkdir -m 700 "/tmp/.dh-progress.$$"; then
+    PROGRESS_DIR="/tmp/.dh-progress.$$"
+    say_progress "SAVING CAR LOGS 1/5"
+    ( show_banner progress "$PROGRESS_DIR/status" "$$" ) &
+    PROGRESS_PID=$!
   fi
+  log_step 1 "DH_LOGS copy"
+  if mkdir -p "$SDROOT/DH_LOGS" 2>/dev/null; then
+    copy_log /rw_data/aahu/op-latest.log "$SDROOT/DH_LOGS/op-latest.log"
+    copy_log /rw_data/aahu/op-prev.log "$SDROOT/DH_LOGS/op-prev.log"
+    for bd in aahu dhcp; do
+      copy_log "/rw_data/$bd/bus-diag.log" "$SDROOT/DH_LOGS/bus-diag-$bd.log"
+    done
+  else
+    save_error DH_LOGS
+  fi
+  log_step 2 "rotate diagnostics"
   DLOG="$SDROOT/diag-logs.txt"
   if [ -f "$DLOG" ] && [ "$(wc -c < "$DLOG" 2>/dev/null)" -gt 524288 ]; then
-    mv -f "$DLOG" "$DLOG.old" 2>/dev/null
+    mv -f "$DLOG" "$DLOG.old" 2>/dev/null || save_error rotation
   fi
+  log_step 3 "dmesg filter"
   AU_DMESG="/tmp/.au-dmesg.$$"
   AU_DMESG_CLEAN="/tmp/.au-dmesg-clean.$$"
   rm -f "$AU_DMESG" "$AU_DMESG_CLEAN" 2>/dev/null
-  dmesg 2>/dev/null > "$AU_DMESG"
+  dmesg 2>/dev/null > "$AU_DMESG" || save_error dmesg
   grep -v "Overlay2 Check failed" "$AU_DMESG" > "$AU_DMESG_CLEAN" 2>/dev/null || cp -f "$AU_DMESG" "$AU_DMESG_CLEAN" 2>/dev/null || true
+  log_step 4 "system snapshot"
   {
     echo "=== snapshot $(date 2>/dev/null) ==="
     echo "--- mount (before remount) ---"; printf '%s\n' "$MOUNT_BEFORE"
@@ -233,6 +424,10 @@ if [ -n "$LOGSD" ]; then
     grep -iE 'mmc|fat|io error|crc|blk_update|remount-ro|ext4|jbd2|readonly' "$AU_DMESG_CLEAN" 2>/dev/null | tail -n 30
     echo "--- dmesg (usb/vaapi/err tail 80, Overlay2 spam filtered) ---"; grep -iE 'usb|ehci|ohci|uhci|usbfs|over-current|reset|disconnect|alsa|hda|cirrus|05ac|18d1|04e8|idVendor=1314|1314:|vaapi|emgd|overlay|oom|killed|segfault' "$AU_DMESG_CLEAN" 2>/dev/null | tail -n 80
     echo "--- dmesg (raw tail 60, Overlay2 spam filtered) ---"; tail -n 60 "$AU_DMESG_CLEAN" 2>/dev/null
+    echo "--- end system snapshot ---"
+  } >> "$DLOG" 2>/dev/null || save_error snapshot
+  log_step 5 "runtime tails"
+  {
     for tf in /rw_data/aahu/video-mode.log /rw_data/imirror/video-mode.log /tmp/aa-video-mode.log /tmp/im-status.txt /tmp/aa-active-res /tmp/aa-active-dec /tmp/aa-has-mixvideo /tmp/aa-mixvideo-failed /tmp/aa-nativedec-failed /tmp/im-nativedec-failed /tmp/aa-mic-err.log /tmp/aa-voice-err.tail /tmp/aa-voice-err.log /tmp/aa-audio-hw.txt /rw_data/dhcp/video-mode.log /tmp/cp-active-dec /tmp/cp-mixvideo-failed /tmp/cp-nativedec-failed /tmp/cp-mic-err.log; do
       [ -f "$tf" ] || continue
       echo "--- $tf ---"
@@ -256,9 +451,21 @@ if [ -n "$LOGSD" ]; then
       echo "--- $lf (tail 160) ---"
       tail -n 160 "$lf" 2>/dev/null
     done
-  } >> "$DLOG" 2>/dev/null
+    echo "--- end runtime tails ---"
+  } >> "$DLOG" 2>/dev/null || save_error tails
   rm -f "$AU_DMESG" "$AU_DMESG_CLEAN" 2>/dev/null
-fi
+  count_log "$DLOG"
+  elapsed=$(($(date +%s) - T0))
+  log "logsave done files=$FILES bytes=$BYTES elapsed=${elapsed}s failed=$SAVE_FAILED"
+  if [ "$SAVE_FAILED" = 0 ]; then
+    say_progress "CAR LOGS SAVED (${elapsed}s, $FILES files)"
+    log "logsave complete -> continuing install"
+  else
+    say_progress "LOG SAVE FAILED - CHECK cp-appupgrade.log"
+    log "logsave failed -> continuing install"
+  fi
+}
+if [ -n "$LOGSD" ]; then save_car_logs; else log "logsave failed: SD not writable"; fi
 
 # Stop any running old supervisors/daemons BEFORE overwriting scripts on disk
 stop_existing
@@ -349,132 +556,7 @@ launch_ok "$CP_OK" CP_INSTALL /rw_data/dhcp/start-cp.sh
 launch_ok "$AA_OK" AA_INSTALL /rw_data/aahu/start-aa.sh
 launch_ok "$IM_OK" IM_INSTALL /rw_data/imirror/start-im.sh
 
-# Show a 4-second on-screen X11 confirmation banner (pure-ASCII Python 2.6, non-fatal if no X11)
-show_banner() {
-  [ -x /usr/bin/python ] || return 0
-  B_OK="$1"; B_L1="$2"; B_L2="$3"
-  export DISPLAY=:0
-  for app in AppHomeMenu UIStateManagerDaemon AppStandBy; do
-    P=$(pidof "$app" 2>/dev/null | cut -d' ' -f1)
-    [ -n "$P" ] && [ -r "/proc/$P/environ" ] || continue
-    XAUTH=$(tr '\0' '\n' < "/proc/$P/environ" 2>/dev/null | sed -n 's/^XAUTHORITY=//p' | head -n 1)
-    [ -n "$XAUTH" ] && export XAUTHORITY="$XAUTH" && break
-  done
-  [ -z "${XAUTHORITY:-}" ] && [ -r /home/meego/.Xauthority ] && export XAUTHORITY=/home/meego/.Xauthority
-  /usr/bin/python - "$B_OK" "$B_L1" "$B_L2" <<'PYEOF' >/dev/null 2>&1
-# -*- coding: utf-8 -*-
-import sys, time, ctypes
-try:
-    ok = (sys.argv[1] == '1')
-    l1 = sys.argv[2].encode('ascii', 'ignore')
-    l2 = sys.argv[3].encode('ascii', 'ignore')
-    libx = ctypes.CDLL('libX11.so.6')
-    c_ulong, c_long, c_void_p, c_int, c_char_p = ctypes.c_ulong, ctypes.c_long, ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p
-    class XSetWinAttr(ctypes.Structure):
-        _fields_ = [
-            ('background_pixmap', c_ulong), ('background_pixel', c_ulong),
-            ('border_pixmap', c_ulong), ('border_pixel', c_ulong),
-            ('bit_gravity', c_int), ('win_gravity', c_int), ('backing_store', c_int),
-            ('backing_planes', c_ulong), ('backing_pixel', c_ulong),
-            ('save_under', c_int), ('event_mask', c_long), ('do_not_propagate_mask', c_long),
-            ('override_redirect', c_int), ('colormap', c_ulong), ('cursor', c_ulong),
-        ]
-    class XWinAttr(ctypes.Structure):
-        _fields_ = [
-            ('x', c_int), ('y', c_int), ('width', c_int), ('height', c_int),
-            ('border_width', c_int), ('depth', c_int), ('visual', c_void_p),
-            ('root', c_ulong), ('c_class', c_int), ('bit_gravity', c_int),
-            ('win_gravity', c_int), ('backing_store', c_int),
-            ('backing_planes', c_ulong), ('backing_pixel', c_ulong),
-            ('save_under', c_int), ('colormap', c_ulong), ('map_installed', c_int),
-            ('map_state', c_int), ('all_event_masks', c_long),
-            ('your_event_mask', c_long), ('do_not_propagate_mask', c_long),
-            ('override_redirect', c_int), ('screen', c_void_p),
-        ]
-    class XClassHintGet(ctypes.Structure):
-        _fields_ = [('res_name', c_void_p), ('res_class', c_void_p)]
-    libx.XQueryTree.argtypes = [c_void_p, c_ulong, ctypes.POINTER(c_ulong), ctypes.POINTER(c_ulong), ctypes.POINTER(ctypes.POINTER(c_ulong)), ctypes.POINTER(ctypes.c_uint)]
-    libx.XGetWindowAttributes.argtypes = [c_void_p, c_ulong, ctypes.POINTER(XWinAttr)]
-    libx.XGetClassHint.argtypes = [c_void_p, c_ulong, ctypes.POINTER(XClassHintGet)]
-    libx.XFree.argtypes = [c_void_p]
-    def is_camera_up(dpy, root):
-        r = c_ulong(0); p = c_ulong(0); kids = ctypes.POINTER(c_ulong)(); n = ctypes.c_uint(0)
-        if not libx.XQueryTree(dpy, root, ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n)):
-            return False
-        found = False
-        try:
-            for i in range(n.value):
-                wa = XWinAttr()
-                if not libx.XGetWindowAttributes(dpy, kids[i], ctypes.byref(wa)) or wa.map_state != 2:
-                    continue
-                ch = XClassHintGet()
-                if libx.XGetClassHint(dpy, kids[i], ctypes.byref(ch)):
-                    try:
-                        c1 = ctypes.string_at(ch.res_class) if ch.res_class else b''
-                        c2 = ctypes.string_at(ch.res_name) if ch.res_name else b''
-                        if c1 == b'AppCamera' or c2 == b'AppCamera':
-                            found = True
-                            break
-                    finally:
-                        if ch.res_name: libx.XFree(ch.res_name)
-                        if ch.res_class: libx.XFree(ch.res_class)
-        finally:
-            if kids: libx.XFree(kids)
-        return found
-    libx.XOpenDisplay.argtypes = [c_char_p]; libx.XOpenDisplay.restype = c_void_p
-    libx.XDefaultScreen.argtypes = [c_void_p]; libx.XDefaultScreen.restype = c_int
-    libx.XDefaultDepth.argtypes = [c_void_p, c_int]; libx.XDefaultDepth.restype = c_int
-    libx.XDefaultRootWindow.argtypes = [c_void_p]; libx.XDefaultRootWindow.restype = c_ulong
-    libx.XWhitePixel.argtypes = [c_void_p, c_int]; libx.XWhitePixel.restype = c_ulong
-    libx.XCreateSimpleWindow.argtypes = [c_void_p, c_ulong, c_int, c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, c_ulong, c_ulong]
-    libx.XCreateSimpleWindow.restype = c_ulong
-    libx.XChangeWindowAttributes.argtypes = [c_void_p, c_ulong, c_ulong, ctypes.POINTER(XSetWinAttr)]
-    libx.XCreateGC.argtypes = [c_void_p, c_ulong, c_ulong, c_void_p]; libx.XCreateGC.restype = c_void_p
-    libx.XSetForeground.argtypes = [c_void_p, c_void_p, c_ulong]
-    libx.XFillRectangle.argtypes = [c_void_p, c_ulong, c_void_p, c_int, c_int, ctypes.c_uint, ctypes.c_uint]
-    libx.XDrawRectangle.argtypes = [c_void_p, c_ulong, c_void_p, c_int, c_int, ctypes.c_uint, ctypes.c_uint]
-    libx.XDrawString.argtypes = [c_void_p, c_ulong, c_void_p, c_int, c_int, c_char_p, c_int]
-    libx.XMapRaised.argtypes = [c_void_p, c_ulong]
-    libx.XUnmapWindow.argtypes = [c_void_p, c_ulong]
-    libx.XDestroyWindow.argtypes = [c_void_p, c_ulong]
-    libx.XSync.argtypes = [c_void_p, c_int]
-    libx.XCloseDisplay.argtypes = [c_void_p]
-    dpy = libx.XOpenDisplay(None)
-    if not dpy:
-        sys.exit(0)
-    scr = libx.XDefaultScreen(dpy)
-    depth = libx.XDefaultDepth(dpy, scr)
-    root = libx.XDefaultRootWindow(dpy)
-    white = libx.XWhitePixel(dpy, scr)
-    r, g, b = (0x1b, 0x5e, 0x20) if ok else (0xb7, 0x1c, 0x1c)
-    bg = (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)) if depth <= 16 else ((r << 16) | (g << 8) | b)
-    W, H = 680, 110
-    win = libx.XCreateSimpleWindow(dpy, root, 300, 140, W, H, 3, white, bg)
-    swa = XSetWinAttr(); swa.override_redirect = 1
-    libx.XChangeWindowAttributes(dpy, win, 1 << 9, ctypes.byref(swa))
-    gc = libx.XCreateGC(dpy, win, 0, None)
-    t0 = time.time()
-    while time.time() - t0 < 1.8:
-        if is_camera_up(dpy, root):
-            break
-        libx.XMapRaised(dpy, win)
-        libx.XSetForeground(dpy, gc, bg)
-        libx.XFillRectangle(dpy, win, gc, 0, 0, W, H)
-        libx.XSetForeground(dpy, gc, white)
-        libx.XDrawRectangle(dpy, win, gc, 4, 4, W - 9, H - 9)
-        libx.XDrawString(dpy, win, gc, 36, 46, l1, len(l1))
-        libx.XDrawString(dpy, win, gc, 36, 78, l2, len(l2))
-        libx.XSync(dpy, 0)
-        time.sleep(0.25)
-    libx.XUnmapWindow(dpy, win)
-    libx.XDestroyWindow(dpy, win)
-    libx.XSync(dpy, 0)
-    libx.XCloseDisplay(dpy)
-except Exception:
-    pass
-PYEOF
-}
-
+stop_progress
 if [ "$FAIL" = 0 ]; then
   log "all bundles installed OK - CarPlay & Android Auto will auto-start from next boot"
   rm -f /rw_data/home/meego/upgrade_fail 2>/dev/null || true
