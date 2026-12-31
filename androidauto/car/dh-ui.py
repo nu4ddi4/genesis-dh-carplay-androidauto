@@ -1971,13 +1971,15 @@ def set_button_look(dpy, scr, depth, win, kind, w, h):
     except Exception:
         return False
 
-def x_fetch_name(dpy, w):
+def x_fetch_name(dpy, w, preserve=False):
     ptr = c_void_p(0)
     ok = libx.XFetchName(dpy, w, ctypes.byref(ptr))
     if not ok or not ptr.value:
         return ''
     try:
         raw = ctypes.string_at(ptr.value)
+        if preserve:
+            return raw
         try:
             return raw.decode('ascii', 'ignore')
         except Exception:
@@ -2435,8 +2437,9 @@ def touch_loop():
                                         dis_held_keys.discard(aa_kc)
                                         writer.send('k %d 0\n' % aa_kc)
                                 elif ocode == 59 and oval == 1 and aa_feature('vr-return'):
-                                    # Legacy evdev candidate. Do not guess a D-Bus payload from this number.
-                                    log('VR candidate event1 code=59 val=1 ts=%.3f' % ts)
+                                    # Car test 4 confirmed the steering-wheel VR button.
+                                    state['vr_return_key_ts'] = ts
+                                    log('VR pressed event1 code=59 val=1 ts=%.3f' % ts)
                                     state['return_request'] = (ts, 'key59')
                                 elif ocode == 59 and oval == 1 and state['ui_shown']:
                                     now_vrk = time.time()
@@ -2894,6 +2897,39 @@ def phone_decision(ep, now, cls, hint, cancel, allow_away):
     return 'wait'
 
 
+def overlay_guard(cls, now, vr_key, vr_map, bar_ts, call_ts, manual_ts):
+    # Only protect a correlated sequence; a new CALL or manual stock request wins.
+    if cls not in PHONE_CLASSES + ('AppVR', 'AppVoice'):
+        return ''
+    override = max(call_ts, manual_ts)
+    if bar_ts > override and 0 <= now - bar_ts < 3.0:
+        return 'direct-phone'
+    if (vr_key > override and 0 <= vr_map - vr_key <= 2.5 and
+            0 <= now - vr_map and now - vr_key < 4.0):
+        return 'VR-chain'
+    return ''
+
+
+def stock_decision(camera, standby, foreground, guard, elapsed):
+    if camera or standby:
+        return 'yield'
+    if not foreground:
+        return 'background'
+    if guard:
+        return 'protect'
+    return 'wait' if elapsed < 0.40 else 'yield'
+
+
+def backing_candidate(enabled, cls, full, classes):
+    # Every foreground stock screen except AppNavi itself, AppCamera and AppStandBy
+    # may request an already mapped AppNavi to sit behind AA.
+    if enabled and cls not in ('AppNavi', 'AppCamera', 'AppStandBy'):
+        for win in reversed(full):
+            if classes.get(win) == 'AppNavi':
+                return win
+    return 0
+
+
 def video_exit_now(window, lost_since):
     return window != 0 and lost_since <= 0.0
 
@@ -2965,9 +3001,9 @@ def main():
     libx.XSelectInput(dpy, btn_win, (1 << 15) | (1 << 3))  # ExposureMask | ButtonReleaseMask
     libx.XStoreName(dpy, btn_win, b'DHSwitchBtn')
     gc = libx.XCreateGC(dpy, btn_win, 0, None)
-    label = b'[ AA ]' if MODE == 'aa' else b'CarPlay'
+    button_label = b'[ AA ]' if MODE == 'aa' else b'CarPlay'
 
-    btn_look = MODE != 'aa' and set_button_look(dpy, scr, depth, btn_win, MODE, BTN_W, BTN_H)
+    btn_look = set_button_look(dpy, scr, depth, btn_win, MODE, BTN_W, BTN_H)
     log('button look: %s depth=%d' % (btn_look and 'stock' or 'plain', depth))
 
     def draw_btn():
@@ -2980,7 +3016,7 @@ def main():
         libx.XSetForeground(dpy, gc, white)
         libx.XDrawRectangle(dpy, btn_win, gc, 1, 1, BTN_W - 3, BTN_H - 3)
         tx, ty = (30, 32) if MODE == 'aa' else (38, 43)
-        libx.XDrawString(dpy, btn_win, gc, tx, ty, label, len(label))
+        libx.XDrawString(dpy, btn_win, gc, tx, ty, button_label, len(button_label))
         libx.XFlush(dpy)
 
     # 2. Right-Side Vertical Volume OSD window (76x420, override_redirect above xvimagesink)
@@ -3215,6 +3251,9 @@ def main():
                 failed = []
                 libx.XSync(dpy, 0)      # flush out errors of earlier requests: they are not ours
                 owned = set()
+                # BadAccess indicates a conflicting passive grab on the root.
+                # X11 does not identify its owner. Never grab shared event1:
+                # it also carries phone, volume and camera keys.
                 for kc in DIS_X11_KEYCODES:
                     xerr_state['code'] = 0
                     libx.XGrabKey(dpy, kc, 1 << 15, root, 0, 1, 1)  # AnyModifier, GrabModeAsync
@@ -3247,6 +3286,10 @@ def main():
                 if res != dis_grab_logged[0]:       # once per boot, and again only if the outcome changes
                     dis_grab_logged[0] = res
                     log('DIS key grab (X keycode = evdev + 8): %s' % res)
+                    if any('BadAccess' in f or 'no X grab' in f for f in failed):
+                        log('DIS conflict: BadAccess=competing X client (owner unknown); '
+                            'tilt evdev=75/77/80/72 click=82; evdev forwarding may duplicate OEM; '
+                            'check X client bindings, event1 remains shared')
             else:
                 state['tilt_owned'] = ()
                 if grabbed_dis_kcs:
@@ -3294,6 +3337,13 @@ def main():
     small_visible = set()
     direct_origin = ''
     direct_background = set()
+    bar_phone_ts = vr_map_ts = 0.0
+    pending_stock = None
+    stack_history = []
+    previous_stack = ()
+    backing_pending = False
+    backing_cls = ''
+    last_top = '-'
     KNOWN_STOCK_CLASSES = set([
         'AppHomeMenu', 'AppNavi', 'AppCamera', 'AppMediaPlayer', 'AppRadio', 'AppSettings',
         'AppStandBy', 'AppBtPhone', 'AppPhone', 'AppBluetooth', 'AppDmb', 'AppMobileTv', 'UIStateManagerDaemon',
@@ -3340,6 +3390,14 @@ def main():
                 libx.XUnmapWindow(dpy, nvol_win)
             state['nvol_visible'] = False
             return False, last_nvol_raise_ts
+
+    def describe_window(win, windows):
+        if not win or win not in windows:
+            return '-'
+        cls, x, y, width, height = windows[win]
+        name = x_fetch_name(dpy, win, True)
+        return '0x%x/%s/%dx%d%+d%+d wm_name=%r' % (
+            win, cls or '-', width, height, x, y, name[:120])
 
     def place_marker(top_stock_win):
         if top_stock_win:
@@ -3518,6 +3576,9 @@ def main():
             standby = False
             vr_above_marker = False
             cur_stock_full = []
+            visible = {}
+            stack = []
+            full_classes = {}
             stock_above_marker = False
             seen_marker = False
             do_cls_audit = (now_usb - last_cls_audit_ts >= 1.0) or (now_usb < last_cls_audit_ts)
@@ -3560,6 +3621,11 @@ def main():
                         wpair = ('', '')
                 c_cls, c_name = wpair
                 wcls = c_cls or c_name
+                if viewable:
+                    visible[w] = (wcls, attr.x, attr.y, attr.width, attr.height)
+                    stack.append(w)
+                    if attr.width >= SCR_W and attr.height >= SCR_H:
+                        full_classes[w] = wcls
                 if MODE == 'aa' and viewable:
                     if 'AppStandBy' in wpair and is_full:
                         standby = True
@@ -3568,6 +3634,7 @@ def main():
                     if attr.width < 200 or attr.height < 60:
                         small_now.add(w)
                         if user_active and w not in small_visible:
+                            log('notification context backing=%s' % (backing_cls or '-'))
                             log('popup small window id=0x%x cls=%s size=%dx%d' %
                                 (w, wcls or '-', attr.width, attr.height))
                 if viewable and attr.width >= 200 and attr.height >= 60:
@@ -3628,6 +3695,7 @@ def main():
                     if seen_marker:
                         stock_above_marker = True
 
+            full_cls = top_stock_cls
             if popup_cls and top_stock_cls not in PHONE_CLASSES and (
                     not phone_ep['active'] or top_stock_cls in ('', popup_cls, phone_ep['prev_stock_cls'])):
                 top_stock_cls = popup_cls
@@ -3642,6 +3710,8 @@ def main():
             # SAFETY-CRITICAL: Always yield immediately to Rearview Backup Camera (AppCamera):
             # drop touch grab + unmap ALL overlays + XSync FIRST, THEN resume opt-in AppNavi!
             if camera_up:
+                pending_stock = None
+                bar_phone_ts = vr_map_ts = 0.0
                 state.pop('return_request', None)
                 set_ui_shown(False)
                 if real_video and real_video_viewable:
@@ -3706,10 +3776,24 @@ def main():
                         state['trigger_activate'] = True
 
             now_phone = time.time()
+            # Record sampled non-owned X stacking order, bottom to top. Avoid
+            # XFetchName on idle scans and all extra round trips before camera.
+            snapshot = tuple((w, visible[w]) for w in stack)
+            prev_top = last_top
+            if snapshot != previous_stack:
+                stack_history.append((now_phone, ' '.join('%x/%s' % (w, visible[w][0] or '-') for w in stack)))
+                previous_stack = snapshot
+                last_top = describe_window(stack[-1], visible) if stack else '-'
+            stack_history = [item for item in stack_history[-32:] if 0 <= now_phone - item[0] <= 0.5]
+            if not user_active or standby:
+                pending_stock = None
             vr_return = aa_feature('vr-return')
             bar_enabled = aa_feature('return-bar')
             ready = not (standby or usb_miss_since or camera_resume_pending or state['trigger_deactivate'])
+            vr_key = state.get('vr_return_key_ts', 0.0) if vr_return else 0.0
             if vr_mapped:
+                vr_map_ts = now_phone
+                log('VR chain key59=%.3f AppVR=%.3f backing=%s' % (vr_key, vr_map_ts, backing_cls or '-'))
                 log('VR AppVR mapped active=%d return=%d' % (user_active, vr_return))
                 if vr_return and not user_active:
                     state['return_request'] = (now_phone, 'AppVR')
@@ -3729,9 +3813,13 @@ def main():
                 if transient(last_cls):
                     log('overlay exit cls=%s ts=%.3f' % (last_cls, now_phone))
                 if transient(top_stock_cls):
-                    log('overlay enter cls=%s prev=%s ts=%.3f' % (top_stock_cls, last_cls, now_phone))
-                label = 'stock cls (idle)' if not user_active and phone_ep['active'] else 'stock cls'
-                log('%s: %s -> %s %s' % (label, last_cls or '-', top_stock_cls or '-', trace))
+                    log('overlay enter cls=%s prev=%s ts=%.3f backing=%s' %
+                        (top_stock_cls, last_cls, now_phone, backing_cls or '-'))
+                    if top_stock_cls in PHONE_CLASSES and 0 <= now_phone - vr_map_ts < 5.0:
+                        log('VR chain AppVR -> %s key59=%.3f mapped=%.3f delta=%.3f' %
+                            (top_stock_cls, vr_key, vr_map_ts, now_phone - vr_map_ts))
+                cls_label = 'stock cls (idle)' if not user_active and phone_ep['active'] else 'stock cls'
+                log('%s: %s -> %s %s' % (cls_label, last_cls or '-', top_stock_cls or '-', trace))
                 last_cls = top_stock_cls
             phone_resume = False
             if phone_ep['active']:
@@ -3791,9 +3879,16 @@ def main():
                 elif time.time() - last_deactivate_ts >= 0.5:
                     state['trigger_activate'] = False
                     direct_origin = ''
+                    bar_phone_ts = 0.0
+                    backing_pending = aa_feature('navi-backing')
+                    backing_cls = full_cls
+                    if MODE == 'aa':
+                        log('AA backing activation cls=%s enabled=%d' % (backing_cls, backing_pending))
                     if direct:
                         state.pop('return_request', None)
                         direct_origin = top_stock_cls
+                        if source == 'bar' and direct_origin in PHONE_CLASSES:
+                            bar_phone_ts = now_phone
                         direct_background = set(cur_stock_full)
                         log('AA direct return via %s cls=%s' % (source, direct_origin))
                     log('activating %s via switch/auto' % MODE)
@@ -3830,7 +3925,7 @@ def main():
             # Detect stock UI switch while user_active
             if user_active and (not just_activated):
                 cur_set = set(cur_stock_full)
-                stock_changed = (cur_set != bg_stock_wins) or stock_above_marker or bool(popup_cls)
+                stock_changed = (cur_set != bg_stock_wins) or stock_above_marker
                 # A tapped SMS popup can remain mapped behind AA. Suppress
                 # only the original background and its dismissal, never a new app.
                 if direct_origin and not standby:
@@ -3939,7 +4034,47 @@ def main():
                         marker_mapped = place_marker(cur_stock_full[-1])
                     stock_changed = False
                 bg_vr_wins = cur_vr_set
+                if MODE == 'aa':
+                    if not stock_changed:
+                        pending_stock = None
+                    else:
+                        target = cur_stock_full[-1] if cur_stock_full else 0
+                        # Marker-only changes behind visible AA and non-full popups
+                        # do not constitute a foreground takeover.
+                        foreground = bool(target and not real_video_top)
+                        guard = overlay_guard(full_cls, now_phone, vr_key, vr_map_ts,
+                                              bar_phone_ts, state.get('phone_call_ts', 0.0),
+                                              state.get('manual_key_ts', 0.0))
+                        if (not pending_stock or pending_stock[:2] != (target, full_cls)
+                                or now_phone < pending_stock[2]):
+                            pending_stock = (target, full_cls, now_phone, prev_stock_cls, prev_top)
+                            log('stock candidate cls=%s full=%s backing=%s guard=%s' %
+                                (top_stock_cls, full_cls, backing_cls, guard or '-'))
+                        choice = stock_decision(camera_up, standby, foreground, guard,
+                                                now_phone - pending_stock[2])
+                        if choice == 'yield':
+                            prev_stock_cls = pending_stock[3]
+                            top_stock_cls = full_cls
+                        else:
+                            stock_changed = False
+                            if choice != 'wait':
+                                if choice == 'protect':
+                                    log('AA overlay protected reason=%s cls=%s' % (guard, top_stock_cls))
+                                    if real_video and real_video_viewable:
+                                        libx.XMapRaised(dpy, real_video)
+                                bg_stock_wins = cur_set
+                                if target:
+                                    marker_mapped = place_marker(target)
+                                pending_stock = None
                 if stock_changed:
+                    if MODE == 'aa':
+                        log('stock switch detail top=%s target=%s previous=%s prev_cls=%s '
+                            '%s dis_ts=%.3f vr_ts=%.3f manual_ts=%.3f backing=%s stack500=%r' %
+                            (describe_window(stack[-1] if stack else 0, visible),
+                             describe_window(target, visible), pending_stock[4], prev_stock_cls, trace,
+                             state['last_dis_input_ts'], vr_key, state.get('manual_key_ts', 0.0),
+                             backing_cls, stack_history))
+                        pending_stock = None
                     user_active, host_mapped, init_mapped, marker_mapped, video_was_live, last_deactivate_ts = deactivate(
                         'stock UI switched (cls=%s)' % (top_stock_cls or 'unknown'))
                     vid_lost_since = 0.0
@@ -4053,6 +4188,23 @@ def main():
                     init_start_ts = 0.0
                     init_pulse_resume_at = 0.0
                     if real_video_viewable and real_video_top:
+                        if backing_pending:
+                            backing_pending = False
+                            nav = backing_candidate(not standby and not camera_up and not popup_cls and not appvr,
+                                                    full_cls, cur_stock_full, full_classes)
+                            if nav and marker_mapped and not stock_above_marker:
+                                # Place already mapped Navi below the marker and AA. No
+                                # map, focus request, synthetic input or new client.
+                                wc = XWinChanges()
+                                wc.sibling = marker_win
+                                wc.stack_mode = 1  # Below
+                                libx.XConfigureWindow(dpy, nav, (1 << 5) | (1 << 6), ctypes.byref(wc))
+                                log('AA backing requested AppNavi id=0x%x' % nav)
+                            else:
+                                log('AA backing skipped: no eligible mapped AppNavi')
+                        if full_cls in ('AppNavi', 'AppHomeMenu') and backing_cls != full_cls:
+                            backing_cls = full_cls
+                            log('AA backing observed cls=%s' % backing_cls)
                         video_was_live = True
                         if not state['ui_shown']:
                             log_alsa_snap('show')
@@ -4158,7 +4310,7 @@ def main():
             # 0.35s quiet idle interval while video is steady cuts dh-ui + Xorg CPU from ~20% down to <3%!).
             libx.XFlush(dpy)
             scan_had_xev = False
-            if vol_state['mapped'] or init_pulse_resume_at > 0.0 or vid_lost_since > 0.0 or auto_activate_pending or camera_resume_pending or (user_active and not state['ui_shown']):
+            if pending_stock or vol_state['mapped'] or init_pulse_resume_at > 0.0 or vid_lost_since > 0.0 or auto_activate_pending or camera_resume_pending or (user_active and not state['ui_shown']):
                 wait_s = 0.08
             elif state['ui_shown']:
                 wait_s = 0.35

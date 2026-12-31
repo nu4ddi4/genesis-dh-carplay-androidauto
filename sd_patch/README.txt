@@ -38,6 +38,7 @@
   * 홈/내비/통화/문자/미디어 화면에서 [ AA ]를 한 번 누르면 복귀합니다. 후방카메라와 대기 화면에서는 숨깁니다.
   * 핸들 VR은 AA 복귀, DIS BACK 0.65초 길게 누르기는 Gemini 호출입니다.
   * SD AA_INSTALL 안에 disable-return-bar 또는 disable-vr-return 빈 파일을 두면 각 복귀 기능이 꺼집니다.
+  * disable-navi-backing 빈 파일을 두면 AA 화면 뒤 AppNavi 배경 재배치가 꺼집니다(기본 켜짐).
   * 기존처럼 미디어 -> 블루투스 오디오 / 자연의 소리 진입도 함께 동작합니다.
 - 순정 화면 복귀:
   * 콘솔 물리 버튼(HOME, NAVI, RADIO, MAP 등) 누르기

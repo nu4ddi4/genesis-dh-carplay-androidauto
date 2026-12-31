@@ -115,3 +115,12 @@
 - [ ] 핸들 VR을 한 번 눌러 dh-ui.log의 keyobs·AppVR·AA direct return과 bus-diag-aahu.log의 `VR/raw` 전체 페이로드를 시각별로 대조한다. 미확인 SWRCKey·SteeringKey는 기록만 한다.
 - [ ] 통화·문자·AppHomeMenu·AppMediaPlayer에서 [ AA ] 한 번으로 복귀한다. 후방카메라 및 대기 화면에서 바가 숨겨지고 직접 복귀도 차단되는지 확인한다. `disable-vr-return`과 `disable-return-bar`도 각각 확인한다.
 - [ ] 문자 수신 시 `stock cls`, `overlay enter/exit`, `popup small window`의 클래스·크기와 복귀 시각을 기록한다. 자동 통화 복귀와 통화·볼륨 순정 처리도 재확인한다.
+
+## 5차 실차 확인 (R1.1.6-car-test.5, 주차 상태)
+
+- [ ] 홈 옆 은색 AA 아이콘이 순정 창 전환 후에도 유지된다. 대체 문구는 `[ AA ]`이며 `stock cls`가 표시되지 않는다.
+- [ ] 핸들 버튼 1회로 `VR pressed` → `VR chain` → AppBtPhone 순서를 확인한다. AA가 유지되고 `disable-vr-return`에서 기존 음성 검색이 동작한다.
+- [ ] 통화 중 바를 누른 뒤 3초 이내 잔여 창, 보호 종료 후 새 통화, 61·HOME·MAP 입력, 카메라 즉시 양보를 각각 확인한다.
+- [ ] 홈·미디어·설정·통화 화면에서 AA를 열어 `AA backing requested`와 `AA backing observed`를 대조하고, `disable-navi-backing` 파일이 있으면 요청하지 않는지 확인한다. AppNavi 배경에서 같은 문자·통화를 반복해 `AA backing`, `overlay enter`, `popup small window`를 대조하고 전체화면·알림바·변화 없음 중 결과를 적는다.
+- [ ] 짧은 알림으로 AA가 꺼지지 않는다. 이탈 시 `stock switch detail`의 최상위 창, 이전 창, 키 시각, `stack500`(최근 500ms에 관측한 변화)을 대조한다. 로그 공유 전 wm_name의 개인정보를 가린다.
+- [ ] event2 회전과 event1 기울임·클릭을 각각 1회 입력해 순정 중복 여부를 기록한다. ALSA 오류 직후 `pcm owners`에서 출력(p)과 녹음(c) 장치를 구분한다. 순간 표본이므로 점유 원인을 단정하지 않는다.
