@@ -61,7 +61,7 @@
   * DH_LOGS\dh-recover.log 및 *.pre-recover : 복구 시 기록과 복구 전 보존본입니다. 복구 전용 SD에는 일반 실행 로그가 없을 수 있습니다.
 - Windows 점검 도구는 이 폴더의 CMD와 PS1 파일을 함께 두고 사용하세요. 차량에 별도 분석 프로그램을 설치하지 않습니다.
   * DH-Patcher.cmd [3] : SD 수집 후 PC에서 자동 분석합니다. 결과는 ZIP의 diagnostics.txt에 저장합니다.
-  * Check-Logs.cmd : 기존 DH 로그 ZIP을 끌어 놓거나 더블클릭 후 선택합니다. 원본 변경 없이 창에서 결과를 확인합니다.
+  * legacy\Check-Logs.cmd : 기존 DH 로그 ZIP을 끌어 놓거나 더블클릭 후 선택합니다. 원본 변경 없이 창에서 결과를 확인합니다.
     로그에 근거가 있으면 B1(디코더 복구 grace/긴급 IDR 펄스), B2(네이티브 TTL 재시도·legacy 폴백), B4(OEM 음성 양보·가드 TTL), B5(AAHU_MIX_TAIL_MS·믹스 on/off 구간)도 함께 판정합니다.
   * WARN은 오류·불완전한 기록, SEEN은 동작이 기록된 경우, UNKNOWN은 근거 부족입니다. 실제 HUD 표시나 스피커 음질을 보증하지 않습니다.
   * 점검 대상은 파일당 최대 8MB입니다. 크기 초과 파일은 UNKNOWN으로 표시합니다.

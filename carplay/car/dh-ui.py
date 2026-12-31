@@ -1184,10 +1184,61 @@ def wake_touch():
         except Exception:
             pass
 
+_dial_lock = threading.Lock()
+_dial = {'fd': None, 'held': False}
+
+
+def dial_only(name, keys, rel):
+    # DH event2: only REL_Y, no EV_KEY (including volume, call and click).
+    return (name.strip() == 'LGE IVI MICOM Dial Encoders' and
+            int(''.join(keys.split()), 16) == 0 and int(''.join(rel.split()), 16) == 2)
+
+
+def register_dial(fd):
+    if MODE != 'aa':
+        return
+    try:
+        base = '/sys/class/input/event2/device/'
+        fields = []
+        for suffix in ('name', 'capabilities/key', 'capabilities/rel'):
+            with open(base + suffix) as f:
+                fields.append(f.read().strip())
+        if dial_only(*fields):
+            # Python 2.6 descriptors are inheritable by default.
+            fcntl.fcntl(fd, fcntl.F_SETFD, fcntl.FD_CLOEXEC)
+            with _dial_lock:
+                _dial['fd'] = fd
+            if state['ui_shown']:
+                grab_dial(True)
+        else:
+            log('DIS dial not exclusive: %s' % fields)
+    except Exception:
+        log('DIS dial capabilities unavailable: stock only')
+
+
+def grab_dial(want):
+    with _dial_lock:
+        if _dial['fd'] is None or _dial['held'] == want:
+            return
+        try:
+            fcntl.ioctl(_dial['fd'], EVIOCGRAB, int(want))
+            _dial['held'] = want
+            log('DIS event2 EVIOCGRAB=%d' % int(want))
+        except Exception:
+            log('DIS event2 grab failed: %s' % sys.exc_info()[1])
+            if not want:
+                # Closing the file description also releases the kernel grab.
+                # The touch thread owns the fd. Its finally block closes it once.
+                _dial['held'] = False
+                state['running'] = False
+                wake_touch()
+
+
 def set_ui_shown(val):
     val = bool(val)
     if state['ui_shown'] != val:
         state['ui_shown'] = val
+        grab_dial(val)
         wake_touch()
 
 def _on_sig(signum, frame):
@@ -2070,7 +2121,7 @@ def touch_loop():
     pend_move = None       # list of (slot_id, px, py) waiting for 8ms coalesced deadline
     sample_logs = 0
 
-    # Read-only DIS Jog Dial (event2) & Hard Keys (event1) bridge + passive keycode observer (NO grab!)
+    # Never grab the shared hard-key device. Only the verified dial can be exclusive.
     # Confirmed on DH: event2 type=2 code=1 val=-1/+1 (Jog CCW/CW), event1 code=82 (Click), 36 (Back), 37 (Home)
     obs_fds = {}
     for evn in ('event1', 'event2'):
@@ -2080,7 +2131,10 @@ def touch_loop():
                 obs_fds[os.open(p, os.O_RDONLY | os.O_NONBLOCK)] = evn
             except Exception:
                 pass
-    state['dis_obs_ready'] = bool(obs_fds)
+    for obs_fd, device in obs_fds.items():
+        if device == 'event2':
+            register_dial(obs_fd)
+    state['dis_obs_ready'] = 'event1' in obs_fds.values()
     obs_by_code = {}
     action_logged = set()
 
@@ -2266,7 +2320,7 @@ def touch_loop():
                 sel_fds.extend(obs_fds.keys())
             r, _, _ = select.select(sel_fds, [], [], sel_to)
 
-            # Read-only DIS Jog Dial (event2) & Hard Keys (event1) bridge + passive keycode observer
+            # Dial input is exclusive while AA is visible. Hard keys stay shared.
             for ofd in list(obs_fds.keys()):
                 if ofd in r:
                     try:
@@ -2307,7 +2361,8 @@ def touch_loop():
                                 state['manual_key_ts'] = ts
                         if MODE == 'aa':
                             if ev_name == 'event2' and otype == 2 and ocode == 1 and oval != 0 and -16 <= oval <= 16:
-                                if state['ui_shown']:
+                                if state['ui_shown'] and _dial['held']:
+                                    state['last_dis_input_ts'] = ts
                                     writer.send('r %d\n' % oval)
                             elif ev_name == 'event1' and otype == 1:
                                 _DIS_KEY_MAP = DIS_AA_FORWARD
@@ -2334,6 +2389,9 @@ def touch_loop():
                                 elif ocode in _DIS_KEY_MAP:
                                     aa_kc = _DIS_KEY_MAP[ocode]
                                     if oval == 1 and state['ui_shown']:
+                                        if ocode in TILT_CODES and ocode + 8 not in state.get('tilt_owned', ()):
+                                            log('DIS tilt stock-only (no X grab) code=%d' % ocode)
+                                            continue
                                         state['last_dis_input_ts'] = time.time()
                                         dis_held_keys.add(aa_kc)
                                         writer.send('k %d 1\n' % aa_kc)
@@ -2673,6 +2731,10 @@ def touch_loop():
                     prev_active = cur_active
     finally:
         state['dis_obs_ready'] = False
+        grab_dial(False)
+        with _dial_lock:
+            _dial['fd'] = None
+            _dial['held'] = False
         if cp_sel_down:
             try: writer.send('c 105\n')
             except Exception: pass
@@ -2757,23 +2819,39 @@ def _cp_log_has_live_phone(path):
         return False
 
 PHONE_CLASSES = ('AppBtPhone', 'AppPhone')
+TILT_CODES = (75, 77, 80, 72)
+
+
+def message_popup(cls):
+    # The exact SMS class varies with firmware. Never infer a popup from duration alone.
+    return cls.startswith('App') and any(part in cls.lower() for part in
+                                         ('sms', 'message', 'msgpopup', 'notification', 'btmsg'))
+
+
+def transient(cls):
+    return cls in PHONE_CLASSES or message_popup(cls)
+
+
 DIS_AA_FORWARD = {82: 23, 72: 19, 80: 20, 75: 21, 77: 22}
 DIS_OBS_KEYNAMES = {61: 'CALL?', 62: 'ENDCALL?', 63: 'KEY63?', 64: 'KEY64?', 65: 'KEY65?'}
 
 
 def phone_decision(ep, now, cls, hint, cancel, allow_away):
-    if cancel or not (0 <= now - ep['start'] < 1200):
+    popup = ep['kind'] == 'popup'
+    if cancel or not (0 <= now - ep['start'] < (30 if popup else 1200)):
         return 'cancel'
     if cls != ep['cls']:
         ep['cls'], ep['since'] = cls, now
-    if not cls or cls in PHONE_CLASSES:
+    if not cls or cls == ep['origin'] or (not popup and cls in PHONE_CLASSES):
         return 'wait'
-    if cls != 'AppHomeMenu':
+    if cls != ep['prev_stock_cls']:
         return 'cancel'
     stable = now - ep['since']
+    if popup:
+        return 'popup' if stable >= 1.0 else 'wait'
     if hint >= ep['start'] and 2.5 <= now - hint <= 6 and stable >= 2.5:
         return 'hint'
-    if allow_away and stable >= 8:
+    if allow_away and stable >= 3.0:
         return 'away'
     return 'wait'
 
@@ -3080,9 +3158,9 @@ def main():
     last_cfg_wake_ts = 0.0
     # X11 passive grab ONLY for the 6 DIS nav keys (Click 82, Back 36, Tilt 72/80/75/77 -> evdev + 8)
     # while AA or CarPlay is visible so clicking DIS never also plays/launches hidden OEM Radio/MediaPlayer!
-    # NEVER touches HOME(37), MAP(33), POWER, CAMERA, or evdev EVIOCGRAB; uses GrabModeAsync(1).
+    # Never grab event1, HOME(37), MAP(33), phone, volume, power or camera keys.
     # EVERY way out of AA must end in set_dis_xgrab(False): deactivate(), AppCamera, USB loss, lost video, exit.
-    DIS_X11_KEYCODES = (90, 44, 80, 88, 83, 85)
+    DIS_X11_KEYCODES = (90, 44) + tuple(k + 8 for k in TILT_CODES)
     dis_xgrab_on = [False]
     grabbed_dis_kcs = set()     # keys the X server really gave us (BadAccess: another client already has the key)
     dis_grab_logged = ['']
@@ -3091,15 +3169,14 @@ def main():
         # AA and CarPlay both own the DIS jog/click/tilt keys while their picture is on screen
         if MODE not in ('aa', 'cp'):
             return
-        w = bool(want)
-        if w and (not state['dis_obs_ready']):
-            return
+        w = bool(want and state['dis_obs_ready'])
         if w == dis_xgrab_on[0] and (w or (not grabbed_dis_kcs)):
             return
         try:
             if w:
                 failed = []
                 libx.XSync(dpy, 0)      # flush out errors of earlier requests: they are not ours
+                owned = set()
                 for kc in DIS_X11_KEYCODES:
                     xerr_state['code'] = 0
                     libx.XGrabKey(dpy, kc, 1 << 15, root, 0, 1, 1)  # AnyModifier, GrabModeAsync
@@ -3107,14 +3184,33 @@ def main():
                     err = xerr_state['code']
                     if err == 0:
                         grabbed_dis_kcs.add(kc)
+                        owned.add(kc)
+                    elif MODE == 'aa' and kc - 8 in TILT_CODES and err == 10:
+                        # AnyModifier fails as a whole if one lock combination is taken.
+                        # Only forward if *all* normal lock states are exclusive.
+                        for mask in (0, 2, 16, 18):
+                            xerr_state['code'] = 0
+                            libx.XGrabKey(dpy, kc, mask, root, 0, 1, 1)
+                            libx.XSync(dpy, 0)
+                            if xerr_state['code']:
+                                libx.XUngrabKey(dpy, kc, 1 << 15, root)
+                                grabbed_dis_kcs.discard(kc)
+                                failed.append('%d:stock-only' % kc)
+                                break
+                            grabbed_dis_kcs.add(kc)
+                        else:
+                            owned.add(kc)
                     else:
                         failed.append('%d:%s' % (kc, 'BadAccess' if err == 10 else 'error %d' % err))
+                libx.XSync(dpy, 0)
+                state['tilt_owned'] = tuple(owned)
                 dis_xgrab_on[0] = True
                 res = 'ok=%s failed=%s' % (sorted(grabbed_dis_kcs), failed)
                 if res != dis_grab_logged[0]:       # once per boot, and again only if the outcome changes
                     dis_grab_logged[0] = res
                     log('DIS key grab (X keycode = evdev + 8): %s' % res)
             else:
+                state['tilt_owned'] = ()
                 if grabbed_dis_kcs:
                     for kc in list(grabbed_dis_kcs):
                         libx.XUngrabKey(dpy, kc, 1 << 15, root)
@@ -3128,6 +3224,11 @@ def main():
 
     def note_dis_keypress(ev):
         # First grabbed key press of this boot: proves in the car log that the X11 grab really receives DIS clicks
+        if (ev.type == 2 and MODE == 'aa' and
+                int(XKeyEvent.from_address(ctypes.addressof(ev)).keycode) - 8 in TILT_CODES):
+            # Do not retain an active keyboard grab while a tilt is held.
+            libx.XUngrabKeyboard(dpy, 0)
+            libx.XFlush(dpy)
         if ev.type == 2 and not dis_key_seen[0]:
             dis_key_seen[0] = True
             kc = int(XKeyEvent.from_address(ctypes.addressof(ev)).keycode)
@@ -3147,7 +3248,7 @@ def main():
 
     phone_enabled = MODE == 'aa' and not any(os.path.exists(d + '/disable-phone-auto-return')
                                              for d in ('/navi/AA_INSTALL', '/rw_data/aahu'))
-    allow_away = os.environ.get('AAHU_PHONE_RETURN_AWAY') == '1'
+    allow_away = os.environ.get('AAHU_PHONE_RETURN_AWAY') != '0'
     phone_ep = {'active': False}
     phone_until = 0.0
     last_cls = ''
@@ -3366,6 +3467,7 @@ def main():
             stock_media_up = False
             home_up = False
             top_stock_cls = ''
+            popup_cls = ''
             camera_up = False
             cur_vr_wins = []
             vr_above_marker = False
@@ -3414,6 +3516,12 @@ def main():
                 wcls = c_cls or c_name
                 if viewable and attr.width >= 200 and attr.height >= 60:
                     note_window(c_cls, c_name, attr)
+                    # XQueryTree enumerates bottom to top. A higher full-size
+                    # window covers any lower popup, even if still mapped.
+                    if attr.width >= SCR_W and attr.height >= SCR_H:
+                        popup_cls = ''
+                    if MODE == 'aa' and message_popup(wcls) and (seen_marker or not user_active):
+                        popup_cls = wcls
 
                 # Skip XFetchName ONLY for known OEM stock window classes (never blinds gst-launch windows that set WM_CLASS!)
                 if wcls and ((c_cls in KNOWN_STOCK_CLASSES) or (c_name in KNOWN_STOCK_CLASSES)):
@@ -3464,6 +3572,9 @@ def main():
                     if seen_marker:
                         stock_above_marker = True
 
+            if popup_cls and top_stock_cls not in PHONE_CLASSES and (
+                    not phone_ep['active'] or top_stock_cls in ('', popup_cls, phone_ep['prev_stock_cls'])):
+                top_stock_cls = popup_cls
             home_up = (top_stock_cls == 'AppHomeMenu')
             prev_real_video = real_video
             if cp_phone_plugged and MODE == 'cp' and (not aa_manual_exit) and (not user_active) and (not stock_media_up) and (not camera_resume_pending):
@@ -3536,7 +3647,12 @@ def main():
 
             now_phone = time.time()
             trace = state.get('key_trace', 'code=-')
+            prev_stock_cls = last_cls
             if top_stock_cls != last_cls:
+                if transient(last_cls):
+                    log('overlay exit cls=%s ts=%.3f' % (last_cls, now_phone))
+                if transient(top_stock_cls):
+                    log('overlay enter cls=%s prev=%s ts=%.3f' % (top_stock_cls, last_cls, now_phone))
                 label = 'stock cls (idle)' if not user_active and phone_ep['active'] else 'stock cls'
                 log('%s: %s -> %s %s' % (label, last_cls or '-', top_stock_cls or '-', trace))
                 last_cls = top_stock_cls
@@ -3547,18 +3663,19 @@ def main():
                           state['trigger_deactivate'])
                 decision = phone_decision(phone_ep, now_phone, top_stock_cls,
                                           state.get('phone_end_hint_ts', 0), cancel, allow_away)
-                phone_resume = (decision in ('hint', 'away') and usb_miss_since == 0.0 and
+                phone_resume = (decision in ('hint', 'away', 'popup') and usb_miss_since == 0.0 and
                                 bool(cur_stock_full) and not stock_media_up)
-                if decision == 'cancel' or phone_resume or (state['trigger_activate'] and top_stock_cls not in PHONE_CLASSES):
+                if decision == 'cancel' or phone_resume or (state['trigger_activate'] and not transient(top_stock_cls)):
                     phone_ep['active'] = False
                     phone_until = now_phone + 3.0
                     if phone_resume:
-                        log('phone episode end -> auto-resume armed (hint=%d)' % int(decision == 'hint'))
+                        log('%s episode end -> auto-resume armed (hint=%d) prev=%s' %
+                            (phone_ep['kind'], int(decision == 'hint'), phone_ep['prev_stock_cls']))
                         auto_activate_pending = True
                     else:
-                        log('phone episode cancel cls=%s manual=%d age=%.1f %s' %
-                            (top_stock_cls, int(bool(manual)), now_phone - phone_ep['start'], trace))
-            if top_stock_cls in PHONE_CLASSES and MODE == 'aa':
+                        log('%s episode cancel cls=%s manual=%d age=%.1f %s' %
+                            (phone_ep['kind'], top_stock_cls, int(bool(manual)), now_phone - phone_ep['start'], trace))
+            if transient(top_stock_cls) and MODE == 'aa':
                 state['trigger_activate'] = False
                 auto_activate_pending = False
 
@@ -3583,7 +3700,7 @@ def main():
             # Auto-activate AA/CarPlay once on fresh LIVE connect (usb_miss_since == 0.0 prevents dead-bus thrashing!)
             if auto_activate_pending and cur_stock_full and (not camera_resume_pending) and (usb_miss_since == 0.0):
                 if (not user_active) and (not stock_media_up):
-                    log('auto-activating aa after phone call' if phone_resume else 'auto-activating %s on connect' % MODE)
+                    log('auto-activating aa after %s' % phone_ep['kind'] if phone_resume else 'auto-activating %s on connect' % MODE)
                     state['trigger_activate'] = True
                 auto_activate_pending = False
 
@@ -3625,14 +3742,14 @@ def main():
             # Detect stock UI switch while user_active
             if user_active and (not just_activated):
                 cur_set = set(cur_stock_full)
-                stock_changed = (cur_set != bg_stock_wins) or stock_above_marker
+                stock_changed = (cur_set != bg_stock_wins) or stock_above_marker or bool(popup_cls)
                 dis_allowed = (not phone_ep['active'] and now_phone >= phone_until and
                                (MODE != 'aa' or now_phone - state.get('phone_call_ts', 0) >= 3.0))
                 if stock_changed:
                     log('dis_absorbs=%d cls=%s %s' % (int(dis_allowed and state['ui_shown'] and
                         dis_absorbs(top_stock_cls, bool(cur_stock_full)) and
                         0 <= now_phone - state['last_dis_input_ts'] <= 1.8), top_stock_cls, trace))
-                if stock_changed and (time.time() < activate_grace_until) and (top_stock_cls != 'AppHomeMenu') and top_stock_cls not in PHONE_CLASSES:
+                if stock_changed and (time.time() < activate_grace_until) and (top_stock_cls != 'AppHomeMenu') and not transient(top_stock_cls):
                     # Stock window finishing settle during first 350ms after activation (never absorb explicit HOME!)
                     if real_video and real_video_viewable:
                         libx.XMapRaised(dpy, real_video)
@@ -3686,7 +3803,7 @@ def main():
                     if top_m:
                         marker_mapped = place_marker(top_m)
                     stock_changed = False
-                elif stock_changed and (not camera_up) and (not state['trigger_deactivate']) and (
+                elif stock_changed and not transient(top_stock_cls) and (not camera_up) and (not state['trigger_deactivate']) and (
                         top_stock_cls not in ('AppCamera', 'AppBtPhone', 'AppPhone', 'AppStandBy')) and (
                         ((not home_up) and (top_stock_cls in ('AppNavi', 'AppVR', 'AppVoice')) and (
                             vr_recent or (vr_intercept_active and (cur_set - cur_vr_set) == pre_vr_stock_wins))) or
@@ -3730,10 +3847,13 @@ def main():
                     vr_intercept_active = False
                     nvol_mapped, last_nvol_raise_ts = set_nvol(False, top_view_win)
                     last_stock_switch_ts = last_deactivate_ts
-                    if phone_enabled and top_stock_cls in PHONE_CLASSES:
-                        phone_ep = dict(active=True, start=now_phone, since=now_phone, cls=top_stock_cls)
-                        log('phone episode start (cls=%s) call_ts=%.3f' %
-                            (top_stock_cls, state.get('phone_call_ts', 0.0)))
+                    if (phone_enabled and transient(top_stock_cls) and prev_stock_cls and
+                            not transient(prev_stock_cls) and prev_stock_cls not in ('AppStandBy', 'AppCamera')):
+                        kind = 'phone' if top_stock_cls in PHONE_CLASSES else 'popup'
+                        phone_ep = dict(active=True, start=now_phone, since=now_phone, cls=top_stock_cls,
+                                        origin=top_stock_cls, prev_stock_cls=prev_stock_cls, kind=kind)
+                        log('%s episode start (cls=%s) call_ts=%.3f' %
+                            (kind, top_stock_cls, state.get('phone_call_ts', 0.0)))
                     if home_up:
                         aa_manual_exit = True
                 elif cp_exit_requested:

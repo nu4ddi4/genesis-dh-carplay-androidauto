@@ -89,8 +89,12 @@ def audio_source():
     try:
         with open('/tmp/dh-audio-src.state') as f:
             parts = dict(t.split('=', 1) for t in f.readline(128).split())
+        with open('/proc/uptime') as f:
+            uptime = float(f.read().split()[0])
+        if not (0 <= time.time() - float(parts['ts']) <= uptime + 1):
+            return 'unknown'
         return 'ch0x%02x' % (int(parts['ch'], 0) & 255)
-    except (IOError, ValueError, KeyError):
+    except (IOError, ValueError, KeyError, IndexError):
         return 'unknown'
 
 
@@ -100,7 +104,17 @@ def idle_clear_due(stopped, last, now):
 
 HUD_IDLE_CLEAR_S = bounded_seconds('AAHU_HUD_IDLE_CLEAR_S', 1800, 60, 7200)
 MEDIA_PAUSE_CLEAR_S = bounded_seconds('AAHU_MEDIA_PAUSE_CLEAR_S', 600, 30, 3600)
-IGNORE_B0 = ignored_sources(os.environ.get('AAHU_CLUSTER_YIELD_IGNORE_B0', '0x08'))
+# Car test 2: 08/ch70 idle, 12/ch10 BT media, 41/ch90 radio/DMB.
+# 71 -> 74 -> 72 -> 73 -> 08 on ch70 is the OEM call sequence.
+# Only waive 12 with corroborating source evidence unless explicitly configured.
+IGNORE_CONFIG = os.environ.get('AAHU_CLUSTER_YIELD_IGNORE_B0', '').strip()
+IGNORE_B0 = ignored_sources(IGNORE_CONFIG or '0x08')
+
+
+def cluster_ignored(b0, src):
+    return b0 in IGNORE_B0 or (not IGNORE_CONFIG and b0 == 0x12 and src == 'ch0x10')
+
+
 OEM_SEARCH_PAUSE_S = 20.0
 INACTIVE_DEBOUNCE_S = 0.40
 
@@ -646,13 +660,14 @@ class HudTransmitter(object):
                     changed = self.observed_b0 != b0
                     if changed or now >= self.src_check:
                         src = audio_source()
-                        if changed or src != self.observed_src:
+                        changed = changed or src != self.observed_src
+                        if changed:
                             log('stock 0x0114 observed b0=0x%02x raw=%s src=%s' %
                                 (b0, binascii.hexlify(data), src))
                         self.observed_b0, self.observed_src = b0, src
                         self.src_check = now + 1.0
                     # Both yield and the passive takeover guard use the transition timestamp.
-                    if b0 in IGNORE_B0:
+                    if cluster_ignored(b0, self.observed_src):
                         continue
                     if not changed and now - self.stock_last_seen < 30.0:
                         self.stock_last_seen = now
