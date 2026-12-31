@@ -2921,7 +2921,9 @@ def stock_decision(camera, standby, foreground, guard, elapsed):
 
 
 def backing_candidate(enabled, cls, full, classes):
-    if enabled and cls == 'AppHomeMenu':
+    # Every foreground stock screen except AppNavi itself, AppCamera and AppStandBy
+    # may request an already mapped AppNavi to sit behind AA.
+    if enabled and cls not in ('AppNavi', 'AppCamera', 'AppStandBy'):
         for win in reversed(full):
             if classes.get(win) == 'AppNavi':
                 return win
@@ -3878,11 +3880,10 @@ def main():
                     state['trigger_activate'] = False
                     direct_origin = ''
                     bar_phone_ts = 0.0
-                    backing_pending = (MODE == 'aa' and home_up and
-                        any(os.path.exists(d + '/enable-navi-backing') for d in ('/navi/AA_INSTALL', '/rw_data/aahu')))
+                    backing_pending = aa_feature('navi-backing')
                     backing_cls = full_cls
                     if MODE == 'aa':
-                        log('AA backing activation cls=%s experiment=%d' % (backing_cls, backing_pending))
+                        log('AA backing activation cls=%s enabled=%d' % (backing_cls, backing_pending))
                     if direct:
                         state.pop('return_request', None)
                         direct_origin = top_stock_cls
@@ -4189,7 +4190,7 @@ def main():
                     if real_video_viewable and real_video_top:
                         if backing_pending:
                             backing_pending = False
-                            nav = backing_candidate(not standby and not popup_cls and not appvr,
+                            nav = backing_candidate(not standby and not camera_up and not popup_cls and not appvr,
                                                     full_cls, cur_stock_full, full_classes)
                             if nav and marker_mapped and not stock_above_marker:
                                 # Place already mapped Navi below the marker and AA. No

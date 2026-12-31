@@ -121,6 +121,6 @@
 - [ ] 홈 옆 은색 AA 아이콘이 순정 창 전환 후에도 유지된다. 대체 문구는 `[ AA ]`이며 `stock cls`가 표시되지 않는다.
 - [ ] 핸들 버튼 1회로 `VR pressed` → `VR chain` → AppBtPhone 순서를 확인한다. AA가 유지되고 `disable-vr-return`에서 기존 음성 검색이 동작한다.
 - [ ] 통화 중 바를 누른 뒤 3초 이내 잔여 창, 보호 종료 후 새 통화, 61·HOME·MAP 입력, 카메라 즉시 양보를 각각 확인한다.
-- [ ] 기본 홈과 `enable-navi-backing` 적용 후 실제 AppNavi 배경에서 같은 문자·통화를 반복한다. `AA backing`, `overlay enter`, `popup small window`를 대조하고 전체화면·알림바·변화 없음 중 결과를 적는다.
+- [ ] 홈·미디어·설정·통화 화면에서 AA를 열어 `AA backing requested`와 `AA backing observed`를 대조하고, `disable-navi-backing` 파일이 있으면 요청하지 않는지 확인한다. AppNavi 배경에서 같은 문자·통화를 반복해 `AA backing`, `overlay enter`, `popup small window`를 대조하고 전체화면·알림바·변화 없음 중 결과를 적는다.
 - [ ] 짧은 알림으로 AA가 꺼지지 않는다. 이탈 시 `stock switch detail`의 최상위 창, 이전 창, 키 시각, `stack500`(최근 500ms에 관측한 변화)을 대조한다. 로그 공유 전 wm_name의 개인정보를 가린다.
 - [ ] event2 회전과 event1 기울임·클릭을 각각 1회 입력해 순정 중복 여부를 기록한다. ALSA 오류 직후 `pcm owners`에서 출력(p)과 녹음(c) 장치를 구분한다. 순간 표본이므로 점유 원인을 단정하지 않는다.

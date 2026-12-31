@@ -451,8 +451,32 @@ class CarFeedback(unittest.TestCase):
         self.assertNotIn('or stock_above_marker or bool(popup_cls)', src)
         for enabled, cls, mapped, expected in [
                 (False, 'AppHomeMenu', [1, 2], 0), (True, 'AppHomeMenu', [2], 0),
-                (True, 'AppBtPhone', [1, 2], 0), (True, 'AppHomeMenu', [1, 2], 1)]:
+                (True, 'AppHomeMenu', [1, 2], 1), (True, 'AppMediaPlayer', [1, 2], 1),
+                (True, 'AppSettings', [1, 2], 1), (True, 'AppBtPhone', [1, 2], 1),
+                (True, '', [1, 2], 1),
+                (True, 'AppNavi', [1, 2], 0), (True, 'AppCamera', [1, 2], 0),
+                (True, 'AppStandBy', [1, 2], 0)]:
             self.assertEqual(g['backing_candidate'](enabled, cls, mapped, {1:'AppNavi'}), expected)
+        self.assertEqual(g['backing_candidate'](True, 'AppSettings', [1, 2, 3],
+                                                {1: 'AppNavi', 2: 'AppMediaPlayer', 3: 'AppNavi'}), 3)
+
+    def test_navi_backing_default_on(self):
+        from unittest.mock import patch
+        src = (CAR / 'dh-ui.py').read_text()
+        g = {'MODE': 'aa', 'os': os}
+        exec(extract(src, 'def aa_feature(name):', 'def button_request('), g)
+        feature = g['aa_feature']
+        with patch('os.path.exists', return_value=False):
+            self.assertTrue(feature('navi-backing'))
+        with patch('os.path.exists', side_effect=lambda p: p.endswith('/disable-navi-backing')):
+            self.assertFalse(feature('navi-backing'))
+            self.assertTrue(feature('vr-return'))
+        with patch('os.path.exists', side_effect=lambda p: p.endswith('/disable-vr-return')):
+            self.assertTrue(feature('navi-backing'))
+        g['MODE'] = 'cp'
+        self.assertFalse(feature('navi-backing'))
+        self.assertIn("backing_pending = aa_feature('navi-backing')", src)
+        self.assertNotIn('enable-navi-backing', src)
 
     def test_pcm_busy_snapshot(self):
         from unittest.mock import patch, mock_open
