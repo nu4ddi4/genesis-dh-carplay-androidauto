@@ -9,7 +9,7 @@ ef20761ea7d71a64020ae4c42fa08764  run-aahu.sh
 0723c0d5112674622300110885950772  aa-mic.sh
 ba7066e241ee7ce53b882c6a348f1bb5  aa-mix.py
 a23f8c0d26ea8fa907e9fb034a77cc4d  aa-hud.py
-33879381e914760af7cb65c3beec8199  dh-ui.py
+3f1a82db881fbbed2f235a7fbec1985f  dh-ui.py
 ba3b1a69fa2c0be01298643681c73a42  uninstall.sh
 d41d8cd98f00b204e9800998ecf8427e  use-usb
 757d32c0aa12d3e16249929d1ff1bd79  aahu.conf.example
