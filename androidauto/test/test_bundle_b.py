@@ -714,16 +714,81 @@ stop_queued
         logs = []
         tx = SimpleNamespace(observed_b0=-1, src_check=0, observed_src=None,
                              media_tx_active=True, media_yield_until=0, stock_0114_ts=0,
-                             last_can_bytes={}, last_cantp_bytes={})
+                             stock_0114_b0=-1, stock_last_seen=0, stock_0114_frame=None,
+                             last_can_bytes={}, last_cantp_bytes={}, last_48f_frame='')
         g.update(self=tx, cid=0x114, dlc=8, audio_source=lambda: 'unknown', log=logs.append,
                  binascii=SimpleNamespace(hexlify=lambda data: 'raw'))
-        for now, code, until, stamp in [(1, 8, 0, 0), (2, 0x12, 32, 2), (12, 0x12, 32, 2),
-                                         (13, 8, 32, 2), (14, 0x41, 44, 14), (15, 0x61, 44, 14)]:
+        # (now, b0, yield_after, held_b0, stamp, media_tx_active_after)
+        for now, code, until, held, stamp, active in [
+                (1, 0x08, 0.0, 0, 1, True),        # idle (ignored) keeps media running
+                (2, 0x12, 1e18, 0x12, 2, False),    # active BT -> full yield
+                (12, 0x12, 1e18, 0x12, 2, False),   # same source: latched, transition stamp kept
+                (13, 0x08, 0.0, 0, 13, False),      # stock idle releases the full yield
+                (14, 0x41, 1e18, 0x41, 14, False),  # radio -> full yield
+                (15, 0x61, 1e18, 0x41, 14, False),  # our own iPod frame ignored
+                (16, 0x41, 1e18, 0x41, 14, False),  # same source: latched
+                (17, 0x00, 0.0, 0, 17, False),      # stock 0x00 idle releases the full yield
+                (18, 0x41, 1e18, 0x41, 18, False)]: # active again after idle -> new full yield
             g.update(now=now, data=chr(code)*8)
             exec('for _ in range(1):\n' + block, g)
-            self.assertEqual((tx.media_yield_until, tx.stock_0114_ts), (until, stamp))
-            self.assertEqual(tx.media_tx_active, not until)
+            self.assertEqual((tx.media_yield_until, tx.stock_0114_b0, tx.stock_0114_ts),
+                             (until, held, stamp))
+            self.assertEqual(tx.media_tx_active, active)
         self.assertIn('src=unknown', logs[0])
+        joined = '\n'.join(logs)
+        self.assertIn('yielding cluster media until stock idle', joined)
+        self.assertIn('resuming cluster media', joined)
+
+    def test_cluster_media_opt_in(self):
+        from types import SimpleNamespace
+        source = (CAR / 'aa-hud.py').read_text()
+        flag_line = extract(source, 'ENABLE_CLUSTER_MEDIA =', '\n# PERMANENT SAFETY')
+
+        def flag(env):
+            g = {'os': SimpleNamespace(environ=env)}
+            exec(flag_line, g)
+            return g['ENABLE_CLUSTER_MEDIA']
+
+        self.assertFalse(flag({}))
+        self.assertFalse(flag({'AAHU_CLUSTER_MEDIA': '0'}))
+        self.assertTrue(flag({'AAHU_CLUSTER_MEDIA': '1'}))
+        block = extract(source, 'def hud_disabled():', 'def log(msg):')
+
+        def disabled(mode, env_flag, paths):
+            environ = {'AAHU_HUD_MODE': mode}
+            if env_flag is not None:
+                environ['AAHU_CLUSTER_MEDIA'] = env_flag
+            ns = {'os': SimpleNamespace(environ=environ,
+                                       path=SimpleNamespace(exists=lambda name: name in paths)),
+                  'ENABLE_HUD_TX': True, 'ENABLE_CLUSTER_MEDIA': env_flag == '1'}
+            exec(block, ns)
+            return ns['cluster_media_disabled']()
+
+        self.assertTrue(disabled('aa', None, set()))
+        self.assertFalse(disabled('aa', None, {'/navi/AA_INSTALL/enable-cluster-media'}))
+        self.assertFalse(disabled('aa', None, {'/rw_data/aahu/enable-cluster-media'}))
+        self.assertTrue(disabled('aa', None, {'/navi/AA_INSTALL/enable-cluster-media',
+                                              '/rw_data/aahu/disable-cluster-media'}))
+        self.assertFalse(disabled('aa', '1', set()))
+        self.assertTrue(disabled('aa', '1', {'/rw_data/aahu/disable-cluster-media'}))
+        self.assertTrue(disabled('aa', '1', {'/navi/AA_INSTALL/disable-hud'}))
+        self.assertFalse(disabled('cp', None, {'/rw_data/dhcp/enable-cluster-media'}))
+        self.assertFalse(disabled('cp', None, {'/navi/CP_INSTALL/enable-cluster-media'}))
+        self.assertTrue(disabled('cp', None, {'/navi/AA_INSTALL/enable-cluster-media'}))
+        self.assertFalse(disabled('cp', '1', set()))
+        self.assertTrue(disabled('cp', '1', {'/navi/CP_INSTALL/disable-cluster-media'}))
+
+    def test_stock_media_blocks_takeover(self):
+        from types import SimpleNamespace
+        source = (CAR / 'aa-hud.py').read_text()
+        g = {}
+        exec(textwrap.dedent(extract(source, '    def _stock_media_blocks_takeover',
+                                     '    def send_media_update')), g)
+        blocks = g['_stock_media_blocks_takeover']
+        self.assertTrue(blocks(SimpleNamespace(media_yield_until=1e18, stock_0114_b0=0), 0.0))
+        self.assertTrue(blocks(SimpleNamespace(media_yield_until=0.0, stock_0114_b0=0x41), 1e6))
+        self.assertFalse(blocks(SimpleNamespace(media_yield_until=0.0, stock_0114_b0=0), 1e6))
+        self.assertFalse(blocks(SimpleNamespace(media_yield_until=0.0, stock_0114_b0=-1), 0.0))
 
 
 if __name__ == '__main__':
