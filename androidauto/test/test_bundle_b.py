@@ -456,7 +456,7 @@ class R117Lite(unittest.TestCase):
 
     def test_r117_version_and_sync(self):
         tag = (ROOT / 'VERSION').read_text().strip()
-        self.assertEqual(tag, 'R1.1.7-car-test.6')
+        self.assertEqual(tag, 'R1.1.7-car-test.7')
         self.assertRegex(tag, r'^R\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$')
         self.assertEqual((CP_CAR / 'dh-ui.py').read_bytes(), (CAR / 'dh-ui.py').read_bytes())
         for folder in (AA_PAYLOAD, CP_PAYLOAD, CAR / 'dist/AA_INSTALL', CP_CAR / 'dist/CP_INSTALL'):

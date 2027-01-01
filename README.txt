@@ -1,4 +1,4 @@
-Genesis DH CarPlay + Android Auto  R1.1.7-car-test.6
+Genesis DH CarPlay + Android Auto  R1.1.7-car-test.7
 
 순정 화면에서 은색 AA 아이콘(대체 표시 Android Auto)을 누르면 AA로 복귀합니다.
 
